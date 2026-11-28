@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 12px; font: 13px/1.4 "Google Sans", Roboto, Arial, sans-serif; color: #202124; }
+  h3 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: #5f6368; margin: 18px 0 6px; }
+  h3:first-child { margin-top: 0; }
+  .sb-btn { font: 500 13px inherit; font-family: inherit; padding: 6px 12px; border: 1px solid #dadce0; border-radius: 4px; background: #fff; color: #1a73e8; cursor: pointer; }
+  .sb-btn:hover { background: #f6fafe; }
+  .sb-btn:disabled { opacity: .5; cursor: default; }
+  .sb-primary { background: #1a73e8; border-color: #1a73e8; color: #fff; }
+  .sb-primary:hover { background: #1765cc; }
+  .sb-wide { width: 100%; }
+  .sb-row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .sb-card { border: 1px solid #dadce0; border-radius: 8px; padding: 10px; min-height: 60px; }
+  .sb-empty { color: #5f6368; text-align: center; padding: 14px 4px; }
+  .sb-empty .sb-btn { margin-top: 8px; }
+  .sb-preview { display: flex; justify-content: center; padding: 4px 0 8px; }
+  .sb-preview svg { max-width: 100%; height: auto; }
+  .sb-props { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .sb-props td { padding: 2px 0; border-bottom: 1px solid #f1f3f4; }
+  .sb-props td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .sb-smiles { margin-top: 6px; font: 11.5px "Roboto Mono", Consolas, monospace; word-break: break-all; background: #f8f9fa; border-radius: 4px; padding: 5px 6px; cursor: copy; }
+  .sb-smiles:hover { background: #e8f0fe; }
+  input[type=text] { width: 100%; box-sizing: border-box; font: inherit; padding: 7px 8px; border: 1px solid #dadce0; border-radius: 4px; }
+  input[type=text]:focus { outline: 2px solid #1a73e8; border-color: transparent; }
+  #sb-qprev { display: flex; justify-content: center; margin-top: 6px; }
+  #sb-qprev svg { max-width: 100%; height: auto; }
+  .sb-muted { color: #5f6368; font-size: 12px; }
+  label.sb-opt { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  select { font: inherit; padding: 4px 6px; border: 1px solid #dadce0; border-radius: 4px; }
+  #sb-msg { min-height: 18px; margin-top: 10px; color: #188038; font-size: 12px; }
+  #sb-msg.err { color: #c5221f; }
+  .sb-tip { margin-top: 16px; padding: 8px 10px; background: #f8f9fa; border-radius: 6px; color: #5f6368; font-size: 12px; }
+</style>
+</head>
+<body>
+  <button class="sb-btn sb-primary sb-wide" id="sb-new">Draw new structure…</button>
+  <button class="sb-btn sb-wide" id="sb-convert" style="margin-top:6px" hidden></button>
+
+  <h3>Selected structure</h3>
+  <div class="sb-card" id="sb-sel"></div>
+
+  <h3>Quick insert</h3>
+  <input type="text" id="sb-q" placeholder="SMILES or name, e.g. aspirin" autocomplete="off" spellcheck="false">
+  <div id="sb-qprev"></div>
+  <div class="sb-row">
+    <button class="sb-btn sb-primary" id="sb-qins">Insert</button>
+    <button class="sb-btn" id="sb-qdraw">Open in editor…</button>
+  </div>
+
+  <h3>Settings</h3>
+  <label class="sb-opt"><input type="checkbox" id="sb-auto"> Open editor when I click a structure</label>
+  <label class="sb-opt"><input type="checkbox" id="sb-color"> Colour heteroatoms</label>
+  <label class="sb-opt">Size <select id="sb-size"></select></label>
+
+  <div id="sb-msg"></div>
+  <div class="sb-tip">Google Docs doesn't let add-ons catch a double-click. Keep this sidebar open and <b>click a structure</b> to edit it. Structures must be "In line with text". The drawing is stored in the image's alt text, so it stays editable when you copy it into another document.</div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>

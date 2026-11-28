@@ -1,0 +1,4 @@
+{
+  "extends": "../pwa/tsconfig.json",
+  "include": ["*.ts", "../src/chem/**/*.ts", "../src/editor/**/*.ts", "../src/render/**/*.ts", "../types/assets.d.ts", "../types/dom.d.ts"]
+}

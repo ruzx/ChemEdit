@@ -1,0 +1,29 @@
+{
+  "name": "chemedit",
+  "version": "1.11.0",
+  "description": "ChemEdit: chemical structure editor and lab notebook — Obsidian plugin, web app (PWA), desktop app, Google Docs add-on and ChemGame",
+  "private": true,
+  "author": "Ruzal Sitdikov",
+  "scripts": {
+    "build": "npm run build:plugin && npm run build:pwa && npm run build:arcade",
+    "build:plugin": "tsc --noEmit -p tsconfig.offline.json && node esbuild.config.mjs production",
+    "dev:plugin": "node esbuild.config.mjs",
+    "build:pwa": "tsc --noEmit -p pwa && node pwa/build.mjs",
+    "serve:pwa": "node pwa/serve.mjs",
+    "build:arcade": "tsc --noEmit -p arcade && node arcade/build.mjs",
+    "serve:arcade": "node pwa/serve.mjs 5175 arcade",
+    "build:addon": "node addon/build.mjs",
+    "push:addon": "npm run build:addon && cd addon && clasp push",
+    "desktop": "cd desktop && npm install && npx tauri build",
+    "desktop:dev": "cd desktop && npm install && npx tauri dev",
+    "test": "esbuild test/engine.test.ts --bundle --platform=node --outfile=test/.engine.test.js --log-level=error && node test/.engine.test.js",
+    "test:arcade": "node arcade/test/run.mjs",
+    "site": "node tools/publish-site.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "esbuild": "0.25.12",
+    "obsidian": "1.7.2",
+    "typescript": "5.6.3"
+  }
+}

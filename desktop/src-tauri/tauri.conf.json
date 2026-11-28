@@ -1,0 +1,114 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ChemEdit",
+  "version": "1.11.0",
+  "identifier": "io.github.ruzx.chemedit",
+  "build": {
+    "frontendDist": "../../pwa/app",
+    "beforeBuildCommand": "node ../pwa/build.mjs",
+    "beforeDevCommand": "node ../pwa/build.mjs dev"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "ChemEdit",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 640,
+        "minHeight": 420,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "Ruzal Sitdikov",
+    "copyright": "\u00a9 Ruzal Sitdikov, MIT licence",
+    "category": "Education",
+    "shortDescription": "Chemical structure editor",
+    "longDescription": "ChemEdit: chemical structure editor and lab notebook. Edits ChemDraw CDXML files while keeping their formatting; also CDX, Molfile, SDF, RXN and Ketcher files. Structures and experiments are ordinary files in a folder you choose.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "cdxml"
+        ],
+        "name": "ChemDraw XML",
+        "description": "ChemDraw XML document",
+        "mimeType": "chemical/x-cdxml",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "cdx"
+        ],
+        "name": "ChemDraw",
+        "description": "ChemDraw binary document",
+        "mimeType": "chemical/x-cdx",
+        "role": "Viewer"
+      },
+      {
+        "ext": [
+          "mol"
+        ],
+        "name": "Molfile",
+        "description": "MDL Molfile",
+        "mimeType": "chemical/x-mdl-molfile",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "sdf",
+          "sd"
+        ],
+        "name": "SD file",
+        "description": "MDL structure-data file",
+        "mimeType": "chemical/x-mdl-sdfile",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "rxn"
+        ],
+        "name": "Reaction",
+        "description": "MDL reaction file",
+        "mimeType": "chemical/x-mdl-rxnfile",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "svg"
+        ],
+        "name": "ChemEdit SVG",
+        "description": "SVG image with an editable ChemEdit drawing",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "ket"
+        ],
+        "name": "Ketcher",
+        "description": "Ketcher document",
+        "role": "Editor"
+      }
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    }
+  }
+}

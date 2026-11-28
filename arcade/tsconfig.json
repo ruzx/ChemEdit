@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": [
+      "DOM",
+      "DOM.Iterable",
+      "ES2021"
+    ],
+    "strict": true,
+    "noImplicitAny": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "types": []
+  },
+  "include": [
+    "src/**/*.ts",
+    "../src/chem/**/*.ts",
+    "../src/editor/**/*.ts",
+    "../src/render/**/*.ts",
+    "../types/dom.d.ts",
+    "../pwa/src/**/*.ts",
+    "../types/assets.d.ts"
+  ]
+}

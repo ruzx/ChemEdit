@@ -134,3 +134,15 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+addon/test-out/
+addon/dist/
+
+# ChemEdit build output
+main.js
+styles.css
+test/.engine.test.js
+pwa/app/
+arcade/app/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+/workflows-to-move

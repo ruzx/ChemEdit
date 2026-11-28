@@ -1,0 +1,14 @@
+{
+  "name": "chemedit-desktop",
+  "private": true,
+  "version": "1.11.0",
+  "description": "ChemEdit desktop app (Tauri): a native window around the web app in ../pwa",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "tauri icon ../pwa/public/icons/icon-512.png -o src-tauri/icons"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
