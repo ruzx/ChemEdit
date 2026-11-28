@@ -27,7 +27,13 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": [
+      "nsis",
+      "app",
+      "dmg",
+      "appimage",
+      "deb"
+    ],
     "publisher": "Ruzal Sitdikov",
     "copyright": "\u00a9 Ruzal Sitdikov, MIT licence",
     "category": "Education",

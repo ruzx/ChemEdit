@@ -1,0 +1,36 @@
+# Builds the plugin on a version tag, attests the release assets (GitHub artifact
+# attestations / build provenance) and publishes a GitHub release.
+# Requires a committed package-lock.json (run `npm install` once and commit it).
+name: Release
+
+on:
+  push:
+    tags: ["*", "!app-v*"]   # app-v… tags build the desktop app (desktop.yml)
+
+permissions:
+  contents: write      # create the release
+  id-token: write      # sign the attestation
+  attestations: write  # store the attestation
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build:plugin
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            main.js
+            styles.css
+            manifest.json
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css --title "$GITHUB_REF_NAME" --generate-notes

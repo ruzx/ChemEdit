@@ -145,4 +145,4 @@ pwa/app/
 arcade/app/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
-/workflows-to-move
+workflows-to-move/README.md

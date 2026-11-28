@@ -1,52 +1,45 @@
 # ChemEdit
 
-A free chemical structure editor and lab notebook by Ruzal Sitdikov. One engine, five ways to use it:
+A free chemical structure editor and lab notebook for Windows, macOS, Linux, Android and the browser.
 
-| Part | Folder | What it is | How people get it |
-|---|---|---|---|
-| **Obsidian plugin** (ChemEdit Universal) | `src/`, `manifest.json` | Structures in notes, ELN, lab workspace, synthesis plans, HTE planner, NMR prediction, calculators | Obsidian community plugins / GitHub release |
-| **Web app** (PWA) | `pwa/` | Structure library, lab notebook, spectra viewer; offline, installable | https://ruzx.github.io/chemedit/ |
-| **Desktop app** | `desktop/` | The web app in a native window (Windows, macOS, Linux): real folders, double-click `.cdxml`/`.mol` files, ChemDraw-faithful saving, ChemDraw clipboard on Windows | GitHub *Actions → Desktop app* (portable `.exe`, installers) |
-| **ChemGame** | `arcade/` | Organic-chemistry learning games | https://ruzx.github.io/chemgame/ |
-| **Google Docs add-on** | `addon/` | Draw structures in Google Docs and edit them again later | Apps Script (`clasp push`) |
+- **Edits ChemDraw files faithfully.** Open a `.cdxml`, change it, save it. ChemDraw's styles, fonts and every object you didn't touch are written back exactly as they were; only what you edited is rewritten.
+- **Opens and saves:** `.cdxml`, `.cdx` (read), `.mol`, `.sdf`, `.rxn`, `.ket`, `.smi`, and `.svg` with the drawing embedded.
+- **Structure library and lab notebook:** experiments with stoichiometry, reaction scheme and lab book, stored as ordinary files in a folder you choose (the same format as the Obsidian plugin).
+- **Fast and small:** about 4 MB. It works offline, with no account, and your files stay on your computer.
 
-Everything shares the engine in `src/chem` (SMILES, Molfile, CDXML, CDX, KET… formats, layout, stereo), `src/render` (SVG drawing) and `src/editor` (the drawing editor). A fix there reaches every part.
+## Download
 
-## ChemDraw files
+| System | File |
+|---|---|
+| Windows | `ChemEdit-portable.exe` (no installation; just run it) or `ChemEdit_…_x64-setup.exe` (installs and registers file types) |
+| macOS | `ChemEdit_…_universal.dmg` |
+| Linux | `ChemEdit_…_amd64.AppImage` or `.deb` |
+| Browser / Android / iPhone | https://ruzx.github.io/chemedit/ (choose *Install app* in the browser menu) |
 
-Open a ChemDraw `.cdxml`, edit it, save it, and ChemDraw sees its own file again:
-- the header (document settings, fonts, colours, page) and every object you didn't touch are written back **exactly** as ChemDraw wrote them;
-- only edited or new structures, texts and arrows are rewritten, at their original position and scale.
+Files are on the [Releases](../../releases) page, or under *Actions → Build ChemEdit* → latest run → *Artifacts*.
 
-Shapes, brackets, curved arrows and other objects ChemEdit can't edit are drawn on the canvas and kept in the file.
+The Windows app uses Microsoft WebView2, which Windows 11 and up-to-date Windows 10 already include. Windows may warn that the app is unrecognised: click *More info → Run anyway*.
 
-Tested on real schemes (`test/S3_…cdxml`, `test/S5_…cdxml`): an unchanged save keeps all page objects, compared element by element (162/162 and 166/166).
+## Use
 
-## Build
+- Double-click a `.cdxml` or `.mol` file, drop it on the window, or run `chemedit file.cdxml`. Ctrl+S saves back to the same file.
+- `chemedit --folder=D:\Lab\ChemEdit` opens the library on that folder (e.g. a shared lab folder).
+- In Total Commander, set `chemedit.exe` as the F4 editor for structure files.
+- On Windows, Ctrl+V pastes straight from ChemDraw.
 
-Requires Node.js 20+. For the desktop app you also need [Rust](https://rustup.rs).
+## Build it yourself
+
+Needs [Node.js](https://nodejs.org) 20+ and [Rust](https://rustup.rs).
 
 ```bash
 npm install
-npm run build:plugin     # → main.js, styles.css (Obsidian plugin; copy with manifest.json into .obsidian/plugins/chemedit-universal/)
-npm run build:pwa        # → pwa/app/   (web app)
-npm run build:arcade     # → arcade/app/ (ChemGame)
-npm run build:addon      # → addon/dist/ (Google Docs add-on)
-npm run desktop          # → desktop/src-tauri/target/release/chemedit(.exe) + installers
-npm test                 # engine tests
-npm run serve:pwa        # try the web app at http://localhost:5174
+cd desktop
+npm install
+npx tauri build      # → desktop/src-tauri/target/release/chemedit.exe (portable) + installer in .../bundle/
 ```
 
-## Publish
+Web version only: `npm run build:pwa` → `pwa/app/`.
 
-- **Website** (`ruzx.github.io`): `npm run site` builds the web app and ChemGame and copies them into `../ruzx.github.io/chemedit` and `/chemgame`. Then commit and push the website repository. Nothing else on the site (home, CV, blog) is touched.
-- **Desktop app**: on GitHub, *Actions → Desktop app → Run workflow*, then download the artifacts. Or push a tag `app-v1.11.0` to get a draft release.
-- **Obsidian plugin**: push a tag `1.11.0`. The *Release* workflow builds and attests `main.js`, `styles.css` and `manifest.json` and makes a GitHub release.
-- **App stores** (Microsoft Store, Google Play): see `store/README.md`. The store packages open the website, so they update themselves.
+## Licence
 
-## More
-
-- [docs/obsidian-plugin.md](docs/obsidian-plugin.md): everything about the Obsidian plugin (features, syntax, changelog)
-- [pwa/README.md](pwa/README.md): web app
-- [desktop/README.md](desktop/README.md): desktop app
-- [store/README.md](store/README.md): Microsoft Store and Google Play
+Apache-2.0 © Ruzal Sitdikov
