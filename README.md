@@ -2,7 +2,7 @@
 
 A free chemical structure editor and lab notebook for Windows, macOS, Linux, Android and the browser.
 
-- **Edits ChemDraw files faithfully.** Open a `.cdxml`, change it, save it. ChemDraw's styles, fonts and every object you didn't touch are written back exactly as they were; only what you edited is rewritten.
+- **Keeps CDXML files intact.** Open a `.cdxml`, change it, save it: styles, fonts and every object you didn't touch are written back exactly as they were; only what you edited is rewritten.
 - **Opens and saves:** `.cdxml`, `.cdx` (read), `.mol`, `.sdf`, `.rxn`, `.ket`, `.smi`, and `.svg` with the drawing embedded.
 - **Structure library and lab notebook:** experiments with stoichiometry, reaction scheme and lab book, stored as ordinary files in a folder you choose (the same format as the Obsidian plugin).
 - **Fast and small:** about 4 MB. It works offline, with no account, and your files stay on your computer.
@@ -25,7 +25,7 @@ The Windows app uses Microsoft WebView2, which Windows 11 and up-to-date Windows
 - Double-click a `.cdxml` or `.mol` file, drop it on the window, or run `chemedit file.cdxml`. Ctrl+S saves back to the same file.
 - `chemedit --folder=D:\Lab\ChemEdit` opens the library on that folder (e.g. a shared lab folder).
 - In Total Commander, set `chemedit.exe` as the F4 editor for structure files.
-- On Windows, Ctrl+V pastes straight from ChemDraw.
+- On Windows, Ctrl+V also pastes structures copied from other chemistry drawing programs.
 
 ## Build it yourself
 

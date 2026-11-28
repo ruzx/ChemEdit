@@ -3,7 +3,7 @@
 // so the start-up of ChemEdit stays fast. Everything it needs from the app comes in through `SpecHost`.
 import { ChemSpecSettings, DEFAULT_SPEC_SETTINGS, KIND_LABEL, SOLVENTS, SpecDoc } from './types';
 import { Viewer, TOOL_INFO, Tool, ViewerMenuItem } from './viewer';
-import { LocalSource, StoreSource, AppStoreLike, baseName, extOf } from './source';
+import { LocalSource, StoreSource, AppStoreLike, FileSource, filesFromDrop, baseName, extOf } from './source';
 import { loadDocument, serializeDoc, parseNmrJson, nmrReport, peakReport, toCSV, peaksCSV, toJcamp, simulateFromText, integralValues, ALL_EXT } from './docio';
 import { makeStructure, setMolfileConverter, standalonePrediction, hrmsCheck, patternDoc, AssignResult } from './analysis';
 import { composition, exactMass, avgMass, hillFormula, dbe, parseFormula } from './mol';
@@ -21,6 +21,8 @@ export interface SpecHost {
     popupMenu: (at: { x: number; y: number } | MouseEvent | HTMLElement, items: MenuItem[]) => void;
     download: (name: string, data: string | Blob, type?: string) => void;
     pickFiles: (accept?: string, multiple?: boolean) => Promise<File[]>;
+    /** desktop app only: choose a folder with the system dialog and read it from disk */
+    pickDiskFolder?: () => Promise<FileSource | null>;
     /** Opens the structure editor; resolves with a molfile (null if cancelled). */
     drawStructure: (initial: string | null) => Promise<string | null>;
     toMolfile: (data: string) => string | null;
@@ -66,8 +68,9 @@ export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
     root.addEventListener('dragleave', () => root.classList.remove('drop'));
     root.addEventListener('drop', async (e: DragEvent) => {
         e.preventDefault(); root.classList.remove('drop');
-        const files = [...(e.dataTransfer?.files ?? [])];
-        if (files.length) await openLocal(files, files.length === 1 ? files[0].name : '');
+        if (!e.dataTransfer) return;
+        const { items, folder } = await filesFromDrop(e.dataTransfer);
+        if (items.length) await openLocal(items, !folder && items.length === 1 ? items[0].path : '');
     });
 
     let viewer: Viewer | null = null;
@@ -88,18 +91,26 @@ export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
         if (!files.length) return;
         for (const f of files) await openLocal([f], f.name);
     }
-    function openFolder() {
+    async function openFolder() {
+        // desktop app: a native folder dialog, read straight from disk
+        if (host.pickDiskFolder) {
+            const src = await host.pickDiskFolder();
+            if (src) await openSource(src, '');
+            return;
+        }
         const inp = h('input', { type: 'file', webkitdirectory: true, multiple: true, style: 'display:none' }) as HTMLInputElement;
         (inp as any).webkitdirectory = true;
         inp.onchange = async () => { const files = [...(inp.files ?? [])]; inp.remove(); if (files.length) await openLocal(files, ''); };
         document.body.append(inp); inp.click();
     }
-    async function openLocal(files: File[], path: string) {
+    async function openLocal(files: Array<File | { file: File; path: string }>, path: string) {
+        const src = new LocalSource(files);
+        await openSource(src, path || (files.length === 1 ? src.paths[0] : ''));
+    }
+    async function openSource(src: FileSource, p: string) {
         const busy = host.h('div', { class: 'spec-busy' }, host.h('div', { class: 'spinner big' }), 'Reading…');
         work.prepend(busy);
         try {
-            const src = new LocalSource(files);
-            const p = path || (files.length === 1 ? src.paths[0] : '');
             await addDoc(await loadDocument(src, p, loadSettings()));
             render();
         } catch (e: any) { host.toast(String(e?.message ?? e), 'err', 6000); }

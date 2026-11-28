@@ -3,6 +3,7 @@ import "./style";
 import { h, toast, settings, saveSettings, applyTheme, confirmDlg, download, pickFiles, closeMenu } from "./ui";
 import { app } from "./state";
 import { initDesktop } from "./desktop";
+import { DiskSource } from "./spec/source";
 import { tauri, isDesktop, BrowserStore, FolderStore, fsAccessSupported, pickFolder, restoreFolder, regrant, importBackup, copyAll, kvDel, kvGet, kvSet, syncStores, join, basename, type Store } from "./store";
 import { cachedExperiments, listExperiments, loadExperiment, saveExperiment, insertIntoSection, mediaDir } from "./elnfile";
 import { docToMolfile, parseAny } from "../../src/chem/index";
@@ -113,6 +114,19 @@ async function spectraView(root: HTMLElement, sub: string) {
 const spectraHost = {
   store: () => app.store,
   h, toast, prompt, dialog, popupMenu, download, pickFiles,
+  // desktop app: the system folder dialog, read from disk (a browser folder picker would ask to "upload" every file)
+  pickDiskFolder: isDesktop() ? async () => {
+    const core = tauri()!;
+    const dir = await core.invoke<string | null>("pick_folder", { title: "Choose the spectrum folder (e.g. a Bruker experiment)" }).catch(() => null);
+    if (!dir) return null;
+    const m = /^(.*)[\\/]([^\\/]+)[\\/]?$/.exec(dir);
+    if (!m) return null;
+    const api = {
+      list: (root: string, rel: string) => core.invoke<Array<{ name: string; dir: boolean }>>("fs_list", { root, rel, stat: false }),
+      read: async (root: string, rel: string) => { const v = await core.invoke<ArrayBuffer | number[]>("fs_read", { root, rel }); return v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v); },
+    };
+    return new DiskSource(api, m[1] || m[0].slice(0, 3), m[2]);
+  } : undefined,
   go: (r: string) => app.go(r),
   resolveName,
   toMolfile: (data: string) => { try { return docToMolfile(parseAny(data)); } catch { return null; } },

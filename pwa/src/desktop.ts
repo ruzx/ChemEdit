@@ -1,4 +1,5 @@
-// Desktop app (Tauri) glue: files opened from Explorer/Finder, the command line or drag & drop, saving straight
+// Desktop app (Tauri) glue: files opened from Explorer/Finder or the command line (drops onto the window are handled
+// by the pages, as in the browser), saving straight
 // back to them, asking about unsaved changes on close, and ChemDraw's native clipboard on Windows.
 // Does nothing in a normal browser.
 import type { ChemDoc } from "../../src/chem/model";
@@ -63,7 +64,6 @@ export async function initDesktop() {
   const ev = events();
   if (ev) {
     void ev.listen<string[]>("open-paths", (e) => { for (const p of e.payload) void openPath(p); });
-    void ev.listen<{ paths: string[] }>("tauri://drag-drop", (e) => { const p = e.payload.paths.find((x) => OPENABLE.includes(extOf(x))); if (p) void openPath(p); });
     void ev.listen("close-requested", async () => { if (await closeEditor()) void tauri()!.invoke("quit"); });
   }
   // also tells the shell that the page is ready (until then, closing the window is never blocked)

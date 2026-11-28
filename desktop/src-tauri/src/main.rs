@@ -153,10 +153,10 @@ async fn fs_stat(root: String, rel: String) -> Result<Option<FsEntry>, String> {
 }
 
 #[tauri::command]
-async fn pick_folder(app: AppHandle) -> Option<String> {
+async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String> {
     app.dialog()
         .file()
-        .set_title("Choose the folder for your ChemEdit files")
+        .set_title(title.unwrap_or_else(|| "Choose the folder for your ChemEdit files".into()))
         .blocking_pick_folder()
         .and_then(|f| f.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned())

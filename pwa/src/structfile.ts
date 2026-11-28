@@ -7,7 +7,7 @@ import { settings } from "./ui";
 export const STRUCT_EXT = ["svg", "chemedit", "mol", "mdl", "sdf", "sd", "rxn", "cdxml", "ket", "smi", "smiles"];
 export const SAVE_FORMATS: Array<[string, string]> = [
   ["svg", "SVG image (editable)"], ["chemedit", "ChemEdit (lossless)"], ["mol", "Molfile"], ["sdf", "SDF"],
-  ["rxn", "RXN (reaction)"], ["cdxml", "ChemDraw CDXML"], ["ket", "Ketcher KET"], ["smi", "SMILES"],
+  ["rxn", "RXN (reaction)"], ["cdxml", "CDXML"], ["ket", "Ketcher KET"], ["smi", "SMILES"],
 ];
 
 // ---- data embedded in SVG (same format as the Obsidian plugin's svgmeta.ts)

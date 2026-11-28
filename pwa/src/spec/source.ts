@@ -19,9 +19,11 @@ export const joinPath = (a: string, b: string) => normalizePath(a ? `${a}/${b}` 
 export class LocalSource implements FileSource {
     readonly kind = 'local' as const;
     private files = new Map<string, File>();
-    constructor(list: File[]) {
-        for (const f of list) {
-            const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name;
+    /** Files, or files with their path inside a dropped folder. */
+    constructor(list: Array<File | { file: File; path: string }>) {
+        for (const it of list) {
+            const f = it instanceof File ? it : it.file;
+            const rel = it instanceof File ? ((f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name) : it.path;
             this.files.set(normalizePath(rel), f);
         }
     }
@@ -66,5 +68,61 @@ export class StoreSource implements FileSource {
     async list(p: string) {
         const e = await this.s.list(normalizePath(p));
         return { files: e.filter((x) => x.kind === 'file').map((x) => x.path), folders: e.filter((x) => x.kind === 'dir').map((x) => x.path) };
+    }
+}
+
+/** Everything dropped on the page, with folders walked (a whole Bruker/Varian experiment folder can be dropped). */
+export async function filesFromDrop(dt: DataTransfer): Promise<{ items: Array<{ file: File; path: string }>; folder: boolean }> {
+    type Entry = { isFile: boolean; isDirectory: boolean; name: string; file?: (ok: (f: File) => void, err: (e: unknown) => void) => void; createReader?: () => { readEntries: (ok: (e: Entry[]) => void, err: (e: unknown) => void) => void } };
+    const entries: Entry[] = [];
+    for (const it of Array.from(dt.items ?? [])) {
+        const e = (it as DataTransferItem & { webkitGetAsEntry?: () => Entry | null }).webkitGetAsEntry?.();
+        if (e) entries.push(e);
+    }
+    if (!entries.length) return { items: Array.from(dt.files ?? []).map((f) => ({ file: f, path: f.name })), folder: false };
+    const out: Array<{ file: File; path: string }> = [];
+    const walk = async (e: Entry, prefix: string): Promise<void> => {
+        const path = prefix ? `${prefix}/${e.name}` : e.name;
+        if (e.isFile && e.file) { out.push({ file: await new Promise<File>((ok, err) => e.file!(ok, err)), path }); return; }
+        if (e.isDirectory && e.createReader) {
+            const r = e.createReader();
+            for (;;) { // readEntries returns the folder in chunks
+                const batch = await new Promise<Entry[]>((ok, err) => r.readEntries(ok, err));
+                if (!batch.length) break;
+                for (const c of batch) await walk(c, path);
+            }
+        }
+    };
+    for (const e of entries) await walk(e, '');
+    return { items: out, folder: entries.some((e) => e.isDirectory) };
+}
+
+/** A folder on disk, read on demand through the desktop app (no copying, no browser upload prompt). */
+export interface DiskApi {
+    list(root: string, rel: string): Promise<Array<{ name: string; dir: boolean }>>;
+    read(root: string, rel: string): Promise<Uint8Array>;
+}
+export class DiskSource implements FileSource {
+    readonly kind = 'local' as const;
+    /** `parent` = the folder that contains the chosen folder `name`; paths look like "name/1/fid" (as for a picked folder) */
+    constructor(private api: DiskApi, private parent: string, readonly name: string) {}
+    private async bytes(p: string) { return this.api.read(this.parent, normalizePath(p)); }
+    async read(p: string) { return new TextDecoder().decode(await this.bytes(p)); }
+    async readBinary(p: string) { const b = await this.bytes(p); return b.slice().buffer as ArrayBuffer; }
+    async exists(p: string) {
+        const n = normalizePath(p); if (!n) return true;
+        const parent = dirName(n);
+        if (!parent && n !== this.name) return false;
+        try { return (await this.api.list(this.parent, parent)).some((e) => e.name === baseName(n)); } catch { return false; }
+    }
+    async isFolder(p: string) {
+        const n = normalizePath(p); if (!n || n === this.name) return true;
+        try { return (await this.api.list(this.parent, dirName(n))).some((e) => e.name === baseName(n) && e.dir); } catch { return false; }
+    }
+    async list(p: string) {
+        const n = normalizePath(p);
+        if (!n) return { files: [], folders: [this.name] };
+        const rows = await this.api.list(this.parent, n);
+        return { files: rows.filter((r) => !r.dir).map((r) => joinPath(n, r.name)), folders: rows.filter((r) => r.dir).map((r) => joinPath(n, r.name)) };
     }
 }

@@ -427,7 +427,7 @@ export class ChemEditor {
       { label: "Copy SMILES" + what, action: () => this.copyText(docToSmiles(d), "SMILES copied") },
       { label: "Copy SMILES (Kekulé)" + what, action: () => this.copyText(docToSmiles(d, { aromatic: false }), "Kekulé SMILES copied") },
       { label: "Copy Molfile" + what, action: () => this.copyText(docToMolfile(d), "Molfile copied") },
-      { label: "Copy CDXML (ChemDraw)" + what, action: () => this.copyText(writeCdxml(d), "CDXML copied — paste into ChemDraw") },
+      { label: "Copy CDXML" + what, action: () => this.copyText(writeCdxml(d), "CDXML copied") },
       { label: "Copy SVG" + what, action: () => this.copyText(this.svgOf(d), "SVG copied") },
       { label: "Copy image (PNG)" + what, action: () => this.copyPng(d) },
       "-",
@@ -824,8 +824,8 @@ export class ChemEditor {
     const src = this.doc.cdxmlSource;
     if (src) {
       const k = this.el("span", "ce-kept", this.statusEl);
-      k.textContent = "ChemDraw formatting kept";
-      k.title = `Opened from a ChemDraw CDXML file. Saving as .cdxml writes ChemDraw's styles, fonts and every object you did not change back exactly as they were (${src.objects.length} objects); only what you edit is rewritten. Shapes, brackets and curved arrows are shown but can't be edited here.`;
+      k.textContent = "Original formatting kept";
+      k.title = `Opened from a CDXML file. Saving as .cdxml writes its styles, fonts and every object you did not change back exactly as they were (${src.objects.length} objects); only what you edit is rewritten. Shapes, brackets and curved arrows are shown but can't be edited here.`;
     }
     const sm = this.el("span", "ce-smiles", this.statusEl);
     sm.textContent = smi;
