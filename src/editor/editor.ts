@@ -1,7 +1,7 @@
 // ChemEditor: a lightweight, dependency-free chemical structure editor (DOM + SVG).
 
 import {
-  ArrowKind, Atom, Bond, BondStereo, ChemDoc, Graph, addAtom, addBond, buildGraph, cloneDoc, emptyDoc,
+  Arrow, ArrowKind, Atom, Bond, BondStereo, ChemDoc, Graph, addAtom, addBond, buildGraph, cloneDoc, emptyDoc,
   findBond, getAtom, newId, removeAtom, removeBond, docBBox, translateDoc, mergeInto, isEmpty, components,
 } from "../chem/model";
 import { isElement, periodicLayout } from "../chem/elements";
@@ -23,7 +23,7 @@ const DEG = Math.PI / 180;
 type P = { x: number; y: number };
 type BondType = "single" | "double" | "triple" | "wedge" | "hash" | "wavy";
 type Tool =
-  | { k: "select" } | { k: "erase" } | { k: "bond"; t: BondType } | { k: "chain" }
+  | { k: "select" } | { k: "lasso" } | { k: "erase" } | { k: "bond"; t: BondType } | { k: "chain" }
   | { k: "ring"; n: number; arom: boolean } | { k: "atom"; el: string; label?: string; expand?: string }
   | { k: "charge"; d: 1 | -1 } | { k: "arrow"; kind: ArrowKind } | { k: "plus" } | { k: "text" } | { k: "template"; name: string; smi: string };
 type Variant = { key: string; icon: string; title: string; tool: Tool; thumb?: string };
@@ -32,8 +32,8 @@ type Hit = { t: "atom" | "bond" | "arrow" | "plus" | "text"; id: number; end?: 1
 type Drag =
   | { k: "pan"; sx: number; sy: number; px: number; py: number; ctx?: boolean; moved?: boolean; hit?: Hit }
   | { k: "move"; start: P; last: P; ids: Set<number>; moved: boolean; snap: string }
-  | { k: "rubber"; start: P; cur: P; add: boolean }
-  | { k: "rotate"; c: P; a0: number; ids: Set<number>; orig: string; snap: string; moved: boolean }
+  | { k: "rubber"; start: P; cur: P; add: boolean; lasso?: P[] }
+  | { k: "rotate"; c: P; a0: number; ids: Set<number>; orig: () => void; snap: string; moved: boolean }
   | { k: "bond"; atom: number | null; p: P; cur: P; moved: boolean }
   | { k: "chain"; atom: number | null; p: P; cur: P; moved: boolean }
   | { k: "atomdrag"; atom: number; cur: P; moved: boolean }
@@ -69,7 +69,8 @@ export const TEMPLATES: Array<[string, string]> = [
 ];
 
 const TOOL_HINTS: Record<string, string> = {
-  select: "Click to select · drag to move · drag empty space for a box · round handle rotates · right-click for options",
+  select: "Click to select · drag to move · drag empty space for a box (Alt+drag: lasso) · round handle rotates · right-click for options",
+  lasso: "Draw around atoms, bonds, arrows and text to select them · Shift adds · drag a selection to move it",
   erase: "Click or drag over atoms, bonds, arrows and text to delete",
   bond: "Click empty space or an atom · drag for direction · click a bond to change it",
   chain: "Drag to draw a zigzag chain — the bond count is shown",
@@ -218,7 +219,10 @@ export class ChemEditor {
     this.undoBtn = this.btn(top, "undo", "Undo (Ctrl+Z)", () => this.undo());
     this.redoBtn = this.btn(top, "redo", "Redo (Ctrl+Shift+Z)", () => this.redo());
     this.el("span", "ce-sep", top);
-    this.group(top, "select", [{ key: "select", icon: "select", title: "Select, move, rotate (V / Esc)", tool: { k: "select" } }]);
+    this.group(top, "select", [
+      { key: "select", icon: "select", title: "Select, move, rotate (V / Esc) — Alt+drag draws a lasso", tool: { k: "select" } },
+      { key: "lasso", icon: "lassoFree", title: "Lasso select (L)", tool: { k: "lasso" } },
+    ]);
     this.group(top, "erase", [{ key: "erase", icon: "erase", title: "Eraser (E)", tool: { k: "erase" } }]);
     this.el("span", "ce-sep", top);
     this.group(top, "bond", [
@@ -427,7 +431,7 @@ export class ChemEditor {
       { label: "Copy SMILES" + what, action: () => this.copyText(docToSmiles(d), "SMILES copied") },
       { label: "Copy SMILES (Kekulé)" + what, action: () => this.copyText(docToSmiles(d, { aromatic: false }), "Kekulé SMILES copied") },
       { label: "Copy Molfile" + what, action: () => this.copyText(docToMolfile(d), "Molfile copied") },
-      { label: "Copy CDXML" + what, action: () => this.copyText(writeCdxml(d), "CDXML copied") },
+      { label: "Copy CDXML (ChemDraw)" + what, action: () => this.copyText(writeCdxml(d), "CDXML copied — paste into ChemDraw") },
       { label: "Copy SVG" + what, action: () => this.copyText(this.svgOf(d), "SVG copied") },
       { label: "Copy image (PNG)" + what, action: () => this.copyPng(d) },
       "-",
@@ -477,6 +481,85 @@ export class ChemEditor {
     if (d && !isEmpty(d)) this.insertDoc(d);
   }
 
+  private async pasteFromClipboard() {
+    const hd = this.opts.readClipboard ? await this.opts.readClipboard(null).catch(() => null) : null;
+    if (hd) { this.insertDoc(hd); return; }
+    try { const t = await navigator.clipboard.readText(); const d = this.clip && t.trim() === this.clip.smiles ? JSON.parse(this.clip.native) as ChemDoc : parseAny(t); this.insertDoc(d); } catch { this.toast("Nothing to paste"); }
+  }
+
+  /**
+   * Quick palette at the top of the right-click menu (ChemWindow-style): one click sets the element, charge or
+   * bond type of what is under the pointer, runs a common command, or picks any drawing tool.
+   */
+  private quickPalette(hit: Hit, at: P): HTMLElement {
+    const doc = this.root.ownerDocument;
+    const box = htmlEl(doc, "div", "ce-qp");
+    const row = (cls = "") => htmlEl(doc, "div", "ce-qp-row" + (cls ? " " + cls : ""), box);
+    const chip = (parent: HTMLElement, label: string, title: string, run: () => void, opt: { icon?: string; on?: boolean; disabled?: boolean; cls?: string } = {}) => {
+      const b = htmlEl(doc, "button", "ce-qp-chip" + (opt.cls ? " " + opt.cls : "") + (opt.on ? " ce-on" : "")) as HTMLButtonElement;
+      b.type = "button";
+      b.title = title;
+      if (opt.icon) appendSvg(b, ICONS[opt.icon] ?? "");
+      if (label) { const sp = htmlEl(doc, "span", "", b); sp.textContent = label; }
+      b.disabled = !!opt.disabled;
+      b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); this.menu.close(); run(); this.focus(); });
+      parent.appendChild(b);
+      return b;
+    };
+    if (hit?.t === "atom") {
+      const a = getAtom(this.doc, hit.id);
+      if (a) {
+        const r = row();
+        for (const el of ["C", "N", "O", "S", "P", "F", "Cl", "Br", "I", "H", "B", "Si"]) {
+          chip(r, el, `Make this atom ${el}`, () => this.mutate(() => { a.el = el; delete a.label; delete a.expand; delete a.hCount; delete a.isotope; }), { on: a.el === el && !a.label, cls: `ce-elbtn ce-el-${el}` });
+        }
+        chip(r, "+", "Charge +1", () => this.mutate(() => { a.charge = (a.charge ?? 0) + 1; }));
+        chip(r, "−", "Charge −1", () => this.mutate(() => { a.charge = (a.charge ?? 0) - 1; }));
+        chip(r, "", "Other element (periodic table)", () => this.showPeriodicTable(null, hit.id, at), { icon: "table" });
+        chip(r, "Label…", "Label or abbreviation (OMe, Boc, Ph…)", () => this.showLabelPop(null, hit.id));
+      }
+    } else if (hit?.t === "bond") {
+      const b = this.doc.bonds.find((x) => x.id === hit.id);
+      if (b) {
+        const r = row();
+        const kinds: Array<[string, string, number, BondStereo]> = [["single", "Single", 1, 0], ["double", "Double", 2, 0], ["triple", "Triple", 3, 0], ["wedge", "Wedge", 1, 1], ["hash", "Hashed wedge", 1, 6], ["wavy", "Wavy", 1, 4]];
+        for (const [icon, title, order, stereo] of kinds) {
+          const on = b.order === order && (b.stereo ?? 0) === stereo;
+          chip(r, "", on && stereo ? title + " (click to reverse)" : title, () => this.mutate(() => {
+            if (on && stereo) { const t = b.a; b.a = b.b; b.b = t; return; }
+            b.order = order; b.stereo = stereo; if (order !== 2) delete b.dbl;
+          }), { icon, on });
+        }
+      }
+    } else if (hit?.t === "arrow") {
+      const ar = this.doc.arrows.find((x) => x.id === hit.id);
+      if (ar) {
+        const r = row();
+        for (const k of ["forward", "equilibrium", "retro", "resonance", "dashed"] as ArrowKind[]) {
+          chip(r, "", k === "forward" ? "Reaction arrow" : k[0].toUpperCase() + k.slice(1) + " arrow", () => this.mutate(() => { ar.kind = k; }), { icon: k === "forward" ? "arrow" : k, on: ar.kind === k });
+        }
+        chip(r, "⇄", "Reverse direction", () => this.mutate(() => { [ar.x1, ar.x2] = [ar.x2, ar.x1]; [ar.y1, ar.y2] = [ar.y2, ar.y1]; }));
+      }
+    }
+    const acts = row("ce-qp-acts");
+    const canDelete = !!hit || this.sel.size > 0;
+    chip(acts, "Delete", "Delete (Del)", () => { if (hit && !this.sel.has(hit.id)) this.mutate(() => this.eraseHit(hit)); else this.deleteSelection(); }, { disabled: !canDelete });
+    chip(acts, "Copy", "Copy (Ctrl+C)", () => this.copySelectionToClip(), { disabled: !this.sel.size });
+    chip(acts, "Paste", "Paste (Ctrl+V)", () => { void this.pasteFromClipboard(); });
+    chip(acts, "Undo", "Undo (Ctrl+Z)", () => this.undo(), { disabled: !this.undoStack.length });
+    chip(acts, "Redo", "Redo (Ctrl+Y)", () => this.redo(), { disabled: !this.redoStack.length });
+    chip(acts, "Select all", "Select all (Ctrl+A)", () => this.selectAll());
+    // every drawing tool (templates stay in their own flyout)
+    const tools = row("ce-qp-tools");
+    const cur = toolKey(this.tool);
+    for (const [name, g] of this.groups) {
+      if (name === "tmpl") continue;
+      for (const v of g.variants) chip(tools, "", v.title, () => this.setTool(v.tool), { icon: v.icon, on: v.key === cur });
+    }
+    chip(tools, "", "Element tool: pick from the periodic table", () => this.showPeriodicTable(null, undefined, at), { icon: "table" });
+    return box;
+  }
+
   private openContextMenu(clientX: number, clientY: number, hit: Hit) {
     const rr = this.root.getBoundingClientRect();
     const x = clientX - rr.left, y = clientY - rr.top;
@@ -493,7 +576,7 @@ export class ChemEditor {
     else if (this.sel.size) items = this.selectionMenu();
     else items = this.canvasMenu();
     if (hit) { this.hover = hit; this.renderOverlay(); }
-    this.menu.show(items, x, y);
+    this.menu.show(items, x, y, this.quickPalette(hit, { x: clientX, y: clientY }));
   }
 
   private atomMenu(id: number, cx: number, cy: number): MenuEntry[] {
@@ -584,7 +667,7 @@ export class ChemEditor {
 
   private canvasMenu(): MenuEntry[] {
     return [
-      { label: "Paste", shortcut: "Ctrl+V", action: async () => { const hd = this.opts.readClipboard ? await this.opts.readClipboard(null).catch(() => null) : null; if (hd) { this.insertDoc(hd); return; } try { const t = await navigator.clipboard.readText(); const d = this.clip && t.trim() === this.clip.smiles ? JSON.parse(this.clip.native) as ChemDoc : parseAny(t); this.insertDoc(d); } catch { this.toast("Nothing to paste"); } } },
+      { label: "Paste", shortcut: "Ctrl+V", action: () => this.pasteFromClipboard() },
       { label: "Select all", shortcut: "Ctrl+A", action: () => this.selectAll() },
       { label: "Undo", shortcut: "Ctrl+Z", disabled: !this.undoStack.length, action: () => this.undo() },
       { label: "Redo", shortcut: "Ctrl+Y", disabled: !this.redoStack.length, action: () => this.redo() },
@@ -793,8 +876,22 @@ export class ChemEditor {
   }
 
   // ------------------------------------------------------------------ rendering
+  private frame = 0;
+  private frameFull = false;
+  /** Redraw at the next screen refresh: pointer moves can come faster than the screen, so only the last one is drawn. */
+  private renderSoon(full = true) {
+    this.frameFull ||= full;
+    if (this.frame) return;
+    this.frame = window.requestAnimationFrame(() => {
+      this.frame = 0;
+      if (this.frameFull) this.render(); else this.renderOverlay();
+    });
+  }
+
   render() {
     if (this.destroyed) return;
+    if (this.frame) { window.cancelAnimationFrame(this.frame); this.frame = 0; }
+    this.frameFull = false;
     const r = renderBody(this.doc, { bondLength: BL, colorAtoms: this.opts.colorAtoms !== false, showValenceErrors: true });
     setSvgChildren(this.contentG, r.body);
     this.applyView();
@@ -806,7 +903,8 @@ export class ChemEditor {
 
   private scheduleStatus() {
     if (this.statusTimer) window.clearTimeout(this.statusTimer);
-    this.statusTimer = window.setTimeout(() => this.updateStatus(), 120);
+    // formula, mass and SMILES take a while on big schemes: not while dragging, and only once things settle
+    this.statusTimer = window.setTimeout(() => { if (this.drag) this.scheduleStatus(); else this.updateStatus(); }, 200);
   }
   private updateStatus() {
     this.updateAnalysis();
@@ -879,7 +977,9 @@ export class ChemEditor {
     const d = this.drag;
     const ghost = (pts: P[], closed: boolean, extra = "") =>
       o.push(`<poly${closed ? "gon" : "line"} points="${pts.map((p) => `${p.x * BL},${p.y * BL}`).join(" ")}" fill="none" stroke="${acc}" stroke-width="${1.6}" stroke-linejoin="round" stroke-linecap="round" opacity="0.75" ${extra}/>`);
-    if (d?.k === "rubber") {
+    if (d?.k === "rubber" && d.lasso) {
+      o.push(`<polygon points="${d.lasso.map((q) => `${q.x * BL},${q.y * BL}`).join(" ")}" fill="${acc}" fill-opacity="0.08" stroke="${acc}" stroke-width="${1 / z}" stroke-dasharray="${4 / z} ${3 / z}" stroke-linejoin="round"/>`);
+    } else if (d?.k === "rubber") {
       const x = Math.min(d.start.x, d.cur.x) * BL, y = Math.min(d.start.y, d.cur.y) * BL;
       o.push(`<rect x="${x}" y="${y}" width="${Math.abs(d.cur.x - d.start.x) * BL}" height="${Math.abs(d.cur.y - d.start.y) * BL}" fill="${acc}" fill-opacity="0.08" stroke="${acc}" stroke-width="${1 / z}" stroke-dasharray="${4 / z} ${3 / z}"/>`);
     }
@@ -1011,13 +1111,28 @@ export class ChemEditor {
     if (this.sel.size && (e.target as Element)?.classList?.contains("ce-rot")) {
       const bb = this.selBBox()!;
       const c = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 };
-      this.drag = { k: "rotate", c, a0: Math.atan2(p.y - c.y, p.x - c.x), ids: this.selAllIds(), orig: this.snapshot(), snap: this.snapshot(), moved: false };
+      this.drag = { k: "rotate", c, a0: Math.atan2(p.y - c.y, p.x - c.x), ids: this.selAllIds(), orig: coordRestorer(this.doc, this.selAllIds()), snap: this.snapshot(), moved: false };
       return;
     }
     if (dbl && hit && (t.k === "select" || t.k === "text") && hit.t === "text") { this.editText(hit.id); return; }
-    if (dbl && hit?.t === "atom" && t.k === "select") { this.showLabelPop(null, hit.id); return; }
+    // ChemDraw: double-click an atom or bond with the selection tool selects the whole structure
+    if (dbl && (hit?.t === "atom" || hit?.t === "bond") && t.k === "select" && !e.shiftKey) {
+      const b = hit.t === "bond" ? this.doc.bonds.find((x) => x.id === hit.id) : null;
+      this.selectFragment(b ? b.a : hit.id);
+      this.renderOverlay();
+      return;
+    }
+    if (dbl && hit?.t === "atom" && t.k === "text") { this.showLabelPop(null, hit.id); return; }
 
+    // Alt+drag with the select tool draws a lasso, as in ChemDraw
+    if ((t.k === "select" && e.altKey) || (t.k === "lasso" && !(hit && this.sel.has(hit.id)))) {
+      if (!e.shiftKey) this.sel.clear();
+      this.drag = { k: "rubber", start: p, cur: p, add: e.shiftKey, lasso: [p] };
+      this.renderOverlay();
+      return;
+    }
     switch (t.k) {
+      case "lasso":
       case "select": {
         if (hit) {
           if (hit.t === "arrow" && hit.end && !e.shiftKey) {
@@ -1124,7 +1239,7 @@ export class ChemEditor {
       const h = this.hitTest(p);
       const same = (h?.t === this.hover?.t && h?.id === this.hover?.id && h?.end === this.hover?.end);
       this.hover = h;
-      if (!same || this.tool.k === "ring") this.renderOverlay();
+      if (!same || this.tool.k === "ring") this.renderSoon(false);
       return;
     }
     switch (d.k) {
@@ -1143,32 +1258,36 @@ export class ChemEditor {
         translateDoc(this.doc, dx, dy, d.ids);
         d.last = p;
         this.g = null;
-        this.render();
+        this.renderSoon();
         return;
       }
       case "rotate": {
         const a = Math.atan2(p.y - d.c.y, p.x - d.c.x);
         let da = a - d.a0;
         if (!e.shiftKey) da = Math.round(da / (15 * DEG)) * 15 * DEG;
-        const orig = JSON.parse(d.orig) as ChemDoc;
-        this.doc = orig;
+        d.orig();
         rotateDoc(this.doc, d.c, da, d.ids);
         d.moved = true;
         this.g = null;
-        this.render();
+        this.renderSoon();
         return;
       }
-      case "rubber": d.cur = p; this.renderOverlay(); return;
+      case "rubber": {
+        d.cur = p;
+        if (d.lasso) { const l = d.lasso[d.lasso.length - 1]; if (Math.hypot(p.x - l.x, p.y - l.y) > 0.05) d.lasso.push(p); }
+        this.renderSoon(false);
+        return;
+      }
       case "bond": case "chain": case "arrow":
         d.cur = p;
         if (!d.moved && Math.hypot(p.x - (d.k === "arrow" ? d.start.x : d.p.x), p.y - (d.k === "arrow" ? d.start.y : d.p.y)) > 0.3) d.moved = true;
-        this.renderOverlay();
+        this.renderSoon(false);
         return;
       case "atomdrag": {
         d.cur = p;
         const a = this.graph().atomById.get(d.atom)!;
         if (!d.moved && Math.hypot(p.x - a.x, p.y - a.y) > 0.35) d.moved = true;
-        this.renderOverlay();
+        this.renderSoon(false);
         return;
       }
       case "arrowEnd": {
@@ -1178,12 +1297,12 @@ export class ChemEditor {
         const q = this.arrowEnd(fixed, p, false);
         if (d.end === 1) { r.x1 = q.x; r.y1 = q.y; } else { r.x2 = q.x; r.y2 = q.y; }
         d.moved = true;
-        this.render();
+        this.renderSoon();
         return;
       }
       case "erase": {
         const h = this.hitTest(p);
-        if (h) { this.eraseHit(h); d.changed = true; this.g = null; this.render(); }
+        if (h) { this.eraseHit(h); d.changed = true; this.g = null; this.renderSoon(); }
         return;
       }
     }
@@ -1215,7 +1334,17 @@ export class ChemEditor {
         return;
       case "rubber": {
         const x0 = Math.min(d.start.x, d.cur.x), x1 = Math.max(d.start.x, d.cur.x), y0 = Math.min(d.start.y, d.cur.y), y1 = Math.max(d.start.y, d.cur.y);
-        const inside = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
+        const poly = d.lasso && d.lasso.length > 2 ? d.lasso : null;
+        // lasso: even-odd point-in-polygon test; box: inside the rectangle
+        const inside = (x: number, y: number) => {
+          if (!poly) return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+          let inn = false;
+          for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const a = poly[i], b = poly[j];
+            if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inn = !inn;
+          }
+          return inn;
+        };
         for (const a of this.doc.atoms) if (inside(a.x, a.y)) this.sel.add(a.id);
         for (const b of this.doc.bonds) if (this.sel.has(b.a) && this.sel.has(b.b)) this.sel.add(b.id);
         for (const r of this.doc.arrows) if (inside(r.x1, r.y1) && inside(r.x2, r.y2)) this.sel.add(r.id);
@@ -1414,7 +1543,7 @@ export class ChemEditor {
     }
     // tool shortcuts (no hover target)
     const toolKeys: Record<string, Tool> = {
-      v: { k: "select" }, e: { k: "erase" }, "1": { k: "bond", t: "single" }, "2": { k: "bond", t: "double" }, "3": { k: "bond", t: "triple" },
+      v: { k: "select" }, l: { k: "lasso" }, e: { k: "erase" }, "1": { k: "bond", t: "single" }, "2": { k: "bond", t: "double" }, "3": { k: "bond", t: "triple" },
       w: { k: "bond", t: "wedge" }, h: { k: "bond", t: "hash" }, c: { k: "chain" }, t: { k: "text" }, a: { k: "ring", n: 6, arom: true },
       "4": { k: "ring", n: 4, arom: false }, "5": { k: "ring", n: 5, arom: false }, "6": { k: "ring", n: 6, arom: false },
       "7": { k: "ring", n: 7, arom: false }, "8": { k: "ring", n: 8, arom: false }, "+": { k: "charge", d: 1 }, "-": { k: "charge", d: -1 },
@@ -1912,7 +2041,7 @@ Click empty canvas: new bond · Click atom: grow bond · Drag from atom: bond in
 <kbd>V</kbd>/<kbd>Esc</kbd> select · <kbd>E</kbd> erase · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> bonds · <kbd>W</kbd>/<kbd>H</kbd> wedge/hash · <kbd>C</kbd> chain · <kbd>4</kbd>–<kbd>8</kbd> rings · <kbd>A</kbd> benzene · <kbd>R</kbd> arrow · <kbd>T</kbd> text · <kbd>+</kbd>/<kbd>−</kbd> charges
 <h4>General</h4>
 <kbd>Ctrl</kbd>+<kbd>Z</kbd>/<kbd>Shift</kbd>+<kbd>Z</kbd> undo/redo · <kbd>Ctrl</kbd>+<kbd>A</kbd> select all · <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd> copy/cut/paste (SMILES or Molfile text pastes as a structure) · arrows nudge selection ·
-wheel / pinch zoom · two-finger, middle or right drag, or <kbd>Space</kbd>+drag to pan · <kbd>Ctrl</kbd>+<kbd>0</kbd> fit · drag the round handle to rotate a selection · double-click an atom to relabel.`);
+wheel / pinch zoom · two-finger, middle or right drag, or <kbd>Space</kbd>+drag to pan · <kbd>Ctrl</kbd>+<kbd>0</kbd> fit · drag the round handle to rotate a selection · double-click a structure to select all of it · double-click an atom with the text tool (or press <kbd>Q</kbd> over it) to relabel.`);
     });
   }
 
@@ -1957,6 +2086,20 @@ function segDist(p: P, a: P, b: P) {
   let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2;
   t = Math.max(0, Math.min(1, t));
   return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+/** Remembers the coordinates of the given objects; calling the result puts them back. */
+function coordRestorer(d: ChemDoc, ids: Set<number>): () => void {
+  const xy: Array<[{ x: number; y: number }, number, number]> = [];
+  const ends: Array<[Arrow, number, number, number, number]> = [];
+  for (const a of d.atoms) if (ids.has(a.id)) xy.push([a, a.x, a.y]);
+  for (const p of d.pluses) if (ids.has(p.id)) xy.push([p, p.x, p.y]);
+  for (const t of d.texts) if (ids.has(t.id)) xy.push([t, t.x, t.y]);
+  for (const r of d.arrows) if (ids.has(r.id)) ends.push([r, r.x1, r.y1, r.x2, r.y2]);
+  return () => {
+    for (const [o, x, y] of xy) { o.x = x; o.y = y; }
+    for (const [r, x1, y1, x2, y2] of ends) { r.x1 = x1; r.y1 = y1; r.x2 = x2; r.y2 = y2; }
+  };
 }
 
 function rotateDoc(d: ChemDoc, c: P, ang: number, ids: Set<number>) {

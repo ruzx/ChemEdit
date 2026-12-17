@@ -1,6 +1,7 @@
 import { parseAny, docToSmiles, docToMolfile, computeProperties, parseMolfile, isSubstructure, smilesToDoc, writeRxn, writeSdf, parseSdf, writeCdxml, writeKet, contractAbbreviations, detectFormat } from "../src/chem/index";
 import { isotopeLabel } from "../src/chem/formats";
 import { renderSVG } from "../src/render/svg";
+import { parseCdxml } from "../src/chem/formats";
 import { calculateEln } from "../src/chem/eln";
 import { analyse } from "../src/chem/analysis";
 import { predictNmr, acsText, SOLVENTS, spectrumSvg } from "../src/chem/nmr/spectrum";
@@ -344,7 +345,7 @@ const CDX = `<?xml version="1.0" encoding="UTF-8" ?>
 </CDXML>`;
 
   const d = parseAny(CDX, "cdxml");
-  eq("cdxml objects tracked", d.cdxmlSource?.objects.map((o) => o.kind).join(","), "tracked,tracked,tracked,tracked,superseded,raw,raw,tracked,scheme");
+  eq("cdxml objects tracked", d.cdxmlSource?.objects.map((o) => o.kind).join(","), "tracked,tracked,tracked,tracked,superseded,tracked,tracked,tracked,scheme");
   const same = writeCdxml(cloneDoc(d));
   eq("unchanged: header, styles, shapes, nickname, scheme kept", ["ChemDraw 22.2.0.3300", 'name="Times New Roman"', 'color="4" face="96">OH', 'NodeType="Nickname"', "RoundEdge Shadow", "RoundPair", 'SupersededBy="40"', "<scheme"].every((x) => same.includes(x)), true);
   const d2 = cloneDoc(d); d2.atoms.find((x) => Math.abs(x.x * 14.4 - 250) < 0.1)!.y -= 0.5;
@@ -359,5 +360,128 @@ const CDX = `<?xml version="1.0" encoding="UTF-8" ?>
   const o4 = writeCdxml(d4);
   eq("new bond to an old fragment rewrites only that fragment", !o4.includes('<fragment id="10"') && o4.includes('<fragment id="20"') && /Element="7"/.test(o4), true);
 }
+// ChemDraw fidelity: style, colours, labels, bond displays, styled text, arc arrows, shapes
+{
+  const cdx = `<?xml version="1.0"?><CDXML BondLength="30" LineWidth="1" BoldWidth="4" HashSpacing="2.7" BondSpacing="12" LabelSize="10" CaptionSize="12">
+<colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="1" g="0" b="0"/></colortable>
+<fonttable><font id="3" name="Arial"/></fonttable><page>
+<fragment><n id="1" p="100 100"/><n id="2" p="130 100" Element="8" NumHydrogens="1"><t LabelJustification="Right"><s face="96" color="4">HO</s></t></n>
+<n id="3" p="70 100" NumHydrogens="3"><t><s face="96">CH3</s></t></n><n id="4" p="100 70" NodeType="Nickname"><t LabelJustification="Right"><s>MeO</s></t></n>
+<b id="5" B="1" E="2" Display="Bold"/><b id="6" B="1" E="3" Order="2" DoublePosition="Right"/><b id="7" B="1" E="4" Display="Hash"/></fragment>
+<t p="200 100" Justification="Center"><s size="12" face="0">CH</s><s size="12" face="32">2</s><s size="12" face="0">Cl</s><s size="12" face="32">2</s></t>
+<arrow Head3D="300 100 0" Tail3D="250 100 0" Center3D="275 120 0" AngularSize="100" ArrowheadHead="Full" ArrowheadType="Solid"/>
+<graphic BoundingBox="40 50 160 150" GraphicType="Bracket" BracketType="SquarePair"/></page></CDXML>`;
+  const d = parseCdxml(cdx);
+  eq("cdxml style", d.style?.bondLength === 30 && d.style.lineWidth === 1 && d.style.bondSpacing === 12, true);
+  const O = d.atoms.find((a) => a.el === "O")!;
+  eq("cdxml colour + H on the left", [O.color, O.labelSide], ["#ff0000", "r"]);
+  eq("cdxml visible carbon", d.atoms.filter((a) => a.showLabel).length, 1);
+  eq("cdxml nickname fixed", d.atoms.find((a) => a.label === "MeO")?.labelFixed, true);
+  eq("cdxml bond displays", d.bonds.map((b) => b.disp ?? "-").join(","), "bold,-,hash");
+  eq("cdxml double position right", d.bonds.find((b) => b.order === 2)?.dbl, 1);
+  eq("cdxml styled text", [d.texts[0].text, d.texts[0].align, d.texts[0].size], ["CH<sub>2</sub>Cl<sub>2</sub>", "center", 12]);
+  eq("cdxml arc arrow", (d.arrows[0].bend ?? 0) !== 0, true);
+  eq("cdxml bracket", d.shapes?.[0]?.kind, "bracket");
+  const svg = renderSVG(d);
+  eq("cdxml render", svg.includes(`fill="#ff0000"`) && / A[\d.]+ [\d.]+ 0 [01] [01] /.test(svg) && svg.includes("stroke-width=\"4\"") === false, true);
+  const back = parseCdxml(writeCdxml(d));
+  eq("cdxml round trip", [back.shapes?.length, back.arrows[0].bend !== undefined, back.bonds.map((b) => b.disp ?? "-").join(","), back.style?.bondLength], [1, true, "bold,-,hash", 30]);
+}
+
+{
+  const d = parseCdxml(`<CDXML BondLength="14.4"><page><fragment><n id="1" p="0 0" Element="8"/><n id="2" p="14.4 0"><t><s face="96">CD3</s></t></n><b B="1" E="2"/></fragment></page></CDXML>`);
+  const svg = renderSVG(d);
+  eq("cdxml CD3 label", d.atoms.filter((a) => a.isotope === 2).length === 3 && />D<\/tspan><tspan[^>]*>3</.test(svg), true);
+}
+
+{
+  // faithful saving keeps ChemDraw's XML; an edited fragment is rewritten with its bond styles and colours
+  const cdx = `<?xml version="1.0"?><CDXML BondLength="30"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="1" g="0" b="0"/></colortable><page id="1">
+<fragment id="10"><n id="1" p="100 100"/><n id="2" p="130 100" Element="8"/><b id="3" B="1" E="2" Display="Bold" color="4"/></fragment>
+<graphic id="20" BoundingBox="40 50 160 150" GraphicType="Bracket" BracketType="SquarePair"/></page></CDXML>`;
+  const d = parseCdxml(cdx);
+  eq("faithful + fidelity: shape tracked", d.cdxmlSource?.objects.map((o) => o.kind).join(","), "tracked,tracked");
+  eq("faithful + fidelity: untouched", writeCdxml(d).includes('<b id="3" B="1" E="2" Display="Bold" color="4"/>'), true);
+  d.atoms[0].x += 0.5;
+  const out = writeCdxml(d);
+  eq("faithful + fidelity: edited fragment keeps bold + colour", !out.includes('<fragment id="10"') && /Display="Bold"[^>]*color="4"/.test(out) && out.includes('GraphicType="Bracket"'), true);
+}
+{
+  // ChemDraw highlights: coloured ring areas, label highlight boxes, filled boxes, dots, mixed-colour text, reversed group labels
+  const cdx = `<?xml version="1.0"?><CDXML BondLength="14.4" LabelSize="10" CaptionSize="10"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="1" g="0.7804" b="0.7804"/><color r="0" g="0.251" b="0.502"/></colortable><page id="1">
+<fragment id="10"><n id="1" p="100 100"/><n id="2" p="114.4 100"/><n id="3" p="107.2 112.5"/><n id="4" p="86 100" NodeType="Fragment"><t p="86 103.5" LabelJustification="Right"><s font="3" size="10" face="96">CF3</s></t></n>
+<n id="5" p="128 100" NodeType="Unspecified" color="5"><t color="5"><s font="3" size="10" color="5" face="96">⚫</s></t></n>
+<b id="11" B="1" E="2"/><b id="12" B="2" E="3"/><b id="13" B="3" E="1"/><b id="14" B="1" E="4"/><b id="15" B="2" E="5"/><ColoredMolecularArea id="16" bgcolor="4" BasisObjects="11 12 13"/></fragment>
+<fragment id="20"><n id="21" p="50 50" highlightColor="4" NodeType="Unspecified"><t p="48 53"><s font="3" size="10" face="1">Title</s></t></n></fragment>
+<t id="30" p="200 100"><s font="3" size="10" color="0">DMA</s><s font="3" size="10" color="5"> RVC</s></t>
+<graphic id="40" BoundingBox="40 40 160 160" Z="1" color="4" GraphicType="Rectangle" RectangleType="RoundEdge Filled" CornerRadius="600"/>
+<graphic id="41" BoundingBox="170 100 172 102" color="5" GraphicType="Orbital" OrbitalType="sFilled" Center3D="171 101 0" MajorAxisEnd3D="173 101 0"/></page></CDXML>`;
+  const d = parseCdxml(cdx);
+  eq("chemdraw look: ring area", d.areas?.length === 1 && d.areas[0].color === "#ffc7c7" && d.areas[0].bonds.length === 3, true);
+  eq("chemdraw look: highlight", d.atoms.find((a) => a.label === "Title")?.highlight, "#ffc7c7");
+  eq("chemdraw look: reversed label", d.atoms.find((a) => a.label === "CF3")?.cdLabel?.text, "F<sub>3</sub>C");
+  eq("chemdraw look: mixed colour text", d.texts[0].text, 'DMA<font color="#004080"> RVC</font>');
+  eq("chemdraw look: filled box + dot", (d.shapes ?? []).filter((s) => s.solid).length, 2);
+  const svg = renderSVG(d);
+  eq("chemdraw look: svg", /class="ce-bg"/.test(svg) && /<circle[^>]*fill="#004080"/.test(svg) && /<path d="M[^"]*Z" fill="#ffc7c7"/.test(svg) && /<tspan[^>]*fill="#004080"> RVC/.test(svg), true);
+  const out = writeCdxml(d);
+  eq("chemdraw look: kept on save", out.includes("ColoredMolecularArea") && out.includes("highlightColor"), true);
+  d.atoms[0].x += 0.3;
+  const out2 = writeCdxml(d);
+  eq("chemdraw look: edited fragment keeps area", /<ColoredMolecularArea[^>]*bgcolor="4"/.test(out2), true);
+}
+{
+  // ChemDraw text layout: LineStarts (UTF-8 byte offsets, also wrapped lines), "variable" line height, uncoloured runs are black, H below N
+  const cdx = `<?xml version="1.0"?><CDXML BondLength="14.4" LabelSize="10" CaptionSize="10"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="1" g="0" b="0"/></colortable><page id="1">
+<t id="1" p="100 100" color="4" CaptionLineHeight="variable" LineStarts="9 15 16 21"><s font="3" size="10" color="4">I2 (red)\n</s><s font="3" size="10">20°C\n\n</s><s font="3" size="10">black</s></t>
+<t id="2" p="100 200" LineStarts="6 10"><s font="3" size="10">alpha beta</s></t>
+<fragment id="10"><n id="11" p="50 50" Element="7" NumHydrogens="1"><t p="47 53" LabelJustification="Left" LabelAlignment="Below"><s font="3" size="10" face="96">NH</s></t></n><n id="12" p="64.4 50"/><b id="13" B="11" E="12"/></fragment></page></CDXML>`;
+  const d = parseCdxml(cdx);
+  eq("chemdraw text: variable collapses empty line, runs without colour are black", d.texts[0].text, '<font color="#ff0000">I2 (red)</font>\n20°C\nblack');
+  eq("chemdraw text: variable line pitch", d.texts[0].lineHeight, 1.06);
+  eq("chemdraw text: wrapped by LineStarts", d.texts[1].text, "alpha\nbeta");
+  eq("chemdraw label: H below N", d.atoms.find((a) => a.el === "N")?.labelSide, "d");
+}
+{
+  // second comparison round: stale LineStarts, rotated text, bracket labels, oxidation states, bond highlights, styled aromatic bonds
+  const cdx = `<?xml version="1.0"?><CDXML BondLength="14.4" LabelSize="10" CaptionSize="10"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0" g="1" b="1"/></colortable><page id="1">
+<t id="1" p="100 100" LineStarts="8 19"><s font="3" size="10" face="1">14\n</s><s font="3" size="10">(2.0 equiv)</s></t>
+<t id="2" p="150 100" RotationAngle="5898240"><s font="3" size="10">SET</s></t>
+<t id="3" p="200 100"><s font="3" size="10">LiClO</s><s font="3" size="10" face="96">4 (0.29 M)</s></t>
+<graphic id="4" BoundingBox="10 20 10 40" GraphicType="Bracket" BracketType="Round"><objecttag Name="bracketusage"><t p="1 0"><s font="3" size="5">1</s></t></objecttag><objecttag Name="parameterizedBracketLabel" Visible="no"><t p="12 42" Visible="no"><s font="3" size="5">m</s></t></objecttag></graphic>
+<fragment id="10"><n id="11" p="50 50" Element="27" NumHydrogens="0"><t p="47 53" LabelJustification="Left"><s font="3" size="10">Co</s><s font="3" size="10" face="64">III</s></t></n><n id="12" p="64.4 50" highlightColor="4"/><n id="14" p="71.6 62.5"/>
+<b id="13" B="11" E="12" highlightColor="4"/><b id="15" B="12" E="14" Order="1.5" Display2="Dash"/></fragment></page></CDXML>`;
+  const d = parseCdxml(cdx);
+  eq("stale LineStarts ignored", d.texts[0].text.replace(/<[^>]+>/g, ""), "14\n(2.0 equiv)");
+  eq("rotated text", d.texts[1].rotate, 90);
+  eq("leading digits continue a formula", d.texts[2].text, "LiClO<sub>4</sub> (0.29 M)");
+  eq("bracket label shown, usage tag hidden", d.texts.map((t) => t.text).filter((t) => t === "m" || t === "1").join(","), "m");
+  eq("dashed second line on aromatic bond", d.bonds.find((b) => b.disp2 === "dash")?.order, 2);
+  const svg = renderSVG(d);
+  eq("oxidation state kept on atom label", /Co<\/tspan><tspan[^>]*>III/.test(svg), true);
+  eq("rotation in svg", /rotate\(90 /.test(svg), true);
+  eq("bond highlight band", /<line [^>]*stroke="#00ffff" stroke-width/.test(svg), true);
+  eq("rotation kept on save", /RotationAngle="5898240"/.test(writeCdxml(parseCdxml(writeCdxml(d)))), true);
+}
+
+{
+  // binary .cdx with a 22-byte header (the document object starts at byte 22)
+  const parts: number[] = [];
+  const u16 = (v: number) => parts.push(v & 0xff, (v >> 8) & 0xff);
+  const u32 = (v: number) => { u16(v & 0xffff); u16((v >>> 16) & 0xffff); };
+  const i32 = (v: number) => u32(v >>> 0);
+  const prop = (tag: number, write: () => void, len: number) => { u16(tag); u16(len); write(); };
+  for (const ch of "VjCD0100") parts.push(ch.charCodeAt(0));
+  parts.push(4, 3, 2, 1); for (let i = 0; i < 10; i++) parts.push(0);
+  u16(0x8000); u32(1); prop(0x0805, () => i32(30 * 65536), 4);
+  u16(0x8001); u32(2); u16(0x8003); u32(3);
+  u16(0x8004); u32(4); prop(0x0200, () => { i32(100 * 65536); i32(100 * 65536); }, 8); u16(0);
+  u16(0x8004); u32(5); prop(0x0200, () => { i32(100 * 65536); i32(130 * 65536); }, 8); prop(0x0402, () => u16(8), 2); u16(0);
+  u16(0x8005); u32(6); prop(0x0604, () => u32(4), 4); prop(0x0605, () => u32(5), 4); u16(0);
+  u16(0); u16(0); u16(0);
+  const d = parseCdx(new Uint8Array(parts));
+  eq("cdx reads from the document object", [d.atoms.length, d.bonds.length, d.atoms.map((a) => a.el).join(","), d.style?.bondLength], [2, 1, "C,O", 30]);
+}
+
 console.log(fails ? `\n${fails} FAILURES` : "\nALL OK");
 process.exit(fails ? 1 : 0);

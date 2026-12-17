@@ -3,7 +3,7 @@
 // and automatic subscripts in chemical formulas (H2SO4 → H₂SO₄, Cs2CO3, Pd(OAc)2).
 // Rendered to DOM, SVG <tspan>s and ChemDraw CDXML <s> runs.
 
-export interface Run { t: string; sub?: boolean; sup?: boolean; b?: boolean; i?: boolean }
+export interface Run { t: string; sub?: boolean; sup?: boolean; b?: boolean; i?: boolean; /** colour (#rrggbb) */ c?: string }
 
 const FORMULA = /^(?:[A-Z][a-z]{0,2}\d*|\((?:[A-Z][a-z]{0,2}\d*)+\)\d*|·\d*(?:[A-Z][a-z]?\d*)+)+$/;
 const ELEMENTS = new Set("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re Os Ir Pt Au Hg Tl Pb Bi Th U D Ac Me Et Pr Bu Ph Bn Bz Ts Tf Ms Cy Tol".split(" "));
@@ -31,7 +31,7 @@ export type FormulaMode = "auto" | "on" | "off";
 function push(out: Run[], r: Run) {
   if (!r.t) return;
   const last = out[out.length - 1];
-  if (last && !!last.sub === !!r.sub && !!last.sup === !!r.sup && !!last.b === !!r.b && !!last.i === !!r.i) last.t += r.t;
+  if (last && !!last.sub === !!r.sub && !!last.sup === !!r.sup && !!last.b === !!r.b && !!last.i === !!r.i && last.c === r.c) last.t += r.t;
   else out.push(r);
 }
 
@@ -73,18 +73,22 @@ function autoFormula(text: string, style: Omit<Run, "t">, out: Run[], mode: Form
 }
 
 /** Parse a label into runs. */
-export function richRuns(src: string, auto: boolean | FormulaMode = true): Run[] {
+/** `shortcuts`: also read _x / ^x (off for ChemDraw text, where "_" and "^" are literal). */
+export function richRuns(src: string, auto: boolean | FormulaMode = true, shortcuts = true): Run[] {
   const mode: FormulaMode = auto === true ? "auto" : auto === false ? "off" : auto;
   const out: Run[] = [];
   const st = { sub: 0, sup: 0, b: 0, i: 0 };
-  const style = (): Omit<Run, "t"> => ({ ...(st.sub ? { sub: true } : {}), ...(st.sup ? { sup: true } : {}), ...(st.b ? { b: true } : {}), ...(st.i ? { i: true } : {}) });
+  const colors: string[] = [];
+  const style = (): Omit<Run, "t"> => ({ ...(st.sub ? { sub: true } : {}), ...(st.sup ? { sup: true } : {}), ...(st.b ? { b: true } : {}), ...(st.i ? { i: true } : {}), ...(colors.length ? { c: colors[colors.length - 1] } : {}) });
   const text = (t: string) => { if (mode !== "off" && !st.sub && !st.sup) autoFormula(t, style(), out, mode); else push(out, { ...style(), t }); };
-  const re = /<\/?(sub|sup|b|i|strong|em)\s*>|([_^])(\{[^}]*\}|[^\s{])/gi;
+  const re = shortcuts ? /<\/?(sub|sup|b|i|strong|em)\s*>|([_^])(\{[^}]*\}|[^\s{])|<font\s+color="(#[0-9a-fA-F]{3,8})"\s*>|<\/font\s*>/gi : /<\/?(sub|sup|b|i|strong|em)\s*>|()()<font\s+color="(#[0-9a-fA-F]{3,8})"\s*>|<\/font\s*>/gi;
   let last = 0; let m: RegExpExecArray | null;
   while ((m = re.exec(src))) {
     if (m.index > last) text(src.slice(last, m.index));
     last = m.index + m[0].length;
-    if (m[1]) {
+    if (m[4]) colors.push(m[4]);
+    else if (/^<\/font/i.test(m[0])) colors.pop();
+    else if (m[1]) {
       const k = m[1].toLowerCase(), key = k === "strong" ? "b" : k === "em" ? "i" : (k as "sub" | "sup" | "b" | "i");
       st[key] = Math.max(0, st[key] + (m[0][1] === "/" ? -1 : 1));
     } else {
@@ -109,6 +113,7 @@ export function runsToSvg(runs: Run[]): string {
     if (r.sub || r.sup) a.push(`font-size="72%"`);
     if (r.b) a.push(`font-weight="bold"`);
     if (r.i) a.push(`font-style="italic"`);
+    if (r.c) a.push(`fill="${escXml(r.c)}"`);
     return `<tspan ${a.join(" ")}>${escXml(r.t)}</tspan>`;
   }).join("") + (shifted ? `<tspan dy="${-shifted * 0.32}em"></tspan>` : "");
 }
@@ -128,6 +133,7 @@ export function appendRuns(el: HTMLElement, runs: Run[]) {
       const e = doc.createElementNS("http://www.w3.org/1999/xhtml", tag);
       e.appendChild(node); node = e;
     }
+    if (r.c) { const e = doc.createElementNS("http://www.w3.org/1999/xhtml", "span") as HTMLElement; e.style.color = r.c; e.appendChild(node); node = e; }
     el.appendChild(node);
   }
 }

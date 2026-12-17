@@ -37,7 +37,9 @@ export function parseCdx(bytes: Uint8Array | ArrayBuffer): ChemDoc {
   };
   const root: XNode = { tag: "#root", attr: {}, children: [], text: "" };
   const stack: XNode[] = [root];
-  let o = 28;
+  // The document object (tag 0x8000) follows the header. Files have a 28-byte header, but some writers (e.g. the
+  // ChemDraw clipboard) use a 22-byte one; reading those from byte 28 skipped the document object and failed.
+  let o = b.length > 24 && dv.getUint16(22, true) === 0x8000 ? 22 : 28;
   while (o + 2 <= b.length) {
     const tag = dv.getUint16(o, true); o += 2;
     if (tag === 0) { if (stack.length > 1) stack.pop(); else break; continue; }
