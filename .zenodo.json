@@ -3,13 +3,34 @@
   "upload_type": "software",
   "description": "<p>ChemEdit is a free chemical structure editor and electronic lab notebook for Windows, macOS, Linux and the browser, also available as a plugin for Obsidian. It opens and saves CDXML (keeping untouched objects and formatting as they were), CDX, Molfile, SDF, RXN, KET and SMILES, and stores structures and experiments as ordinary files in a folder chosen by the user. It also includes a spectra viewer with NMR prediction.</p>",
   "creators": [
-    { "name": "Sitdikov, Ruzal" }
+    {
+      "name": "Sitdikov, Ruzal",
+      "orcid": "0000-0002-1362-3819"
+    }
   ],
   "license": "Apache-2.0",
   "access_right": "open",
-  "keywords": ["chemistry", "chemical structure editor", "electronic lab notebook", "ELN", "CDXML", "Molfile", "SMILES", "NMR", "cheminformatics"],
+  "keywords": [
+    "chemistry",
+    "chemical structure editor",
+    "electronic lab notebook",
+    "ELN",
+    "CDXML",
+    "Molfile",
+    "SMILES",
+    "NMR",
+    "cheminformatics"
+  ],
   "related_identifiers": [
-    { "identifier": "https://github.com/ruzx/ChemEdit", "relation": "isSupplementTo", "scheme": "url" },
-    { "identifier": "https://ruzx.github.io/chemedit/", "relation": "isDocumentedBy", "scheme": "url" }
+    {
+      "identifier": "https://github.com/ruzx/ChemEdit",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://ruzx.github.io/chemedit/",
+      "relation": "isDocumentedBy",
+      "scheme": "url"
+    }
   ]
 }

@@ -5,6 +5,7 @@ type: software
 authors:
   - family-names: Sitdikov
     given-names: Ruzal
+    orcid: "https://orcid.org/0000-0002-1362-3819"
 version: 1.11.0
 license: Apache-2.0
 repository-code: "https://github.com/ruzx/ChemEdit"
