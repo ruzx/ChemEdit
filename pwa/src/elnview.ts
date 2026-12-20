@@ -1,10 +1,13 @@
 // ELN: experiment dashboard + experiment page (scheme, stoichiometry, products, lab-book notes).
 import { settings, h, toast, prompt, confirmDlg, popupMenu, download, pickFiles, structSvg, resolveName, debounce, dialog, esc } from "./ui";
 import { app } from "./state";
-import { join, safeName, basename } from "./store";
+import { join, safeName, basename, dirname, stem, type Store } from "./store";
+import { renderAttachment, attachKind, type AttachActions } from "../../src/attach/view";
+import { attachMarkdown, parseAttachBlock } from "../../src/attach/inbox";
+import { mountAnnotator } from "../../src/attach/annotate";
 import {
   STATUSES, listExperiments, cachedExperiments, nextFreeCode, loadExperiment, saveExperiment, nextCode, newExperimentText, schemeDoc, applySchemeToData,
-  insertIntoSection, nextStepNo, nowHM, today, elnDir, mediaDir, composeElnFile, type ElnFile,
+  insertIntoSection, nextStepNo, nowHM, today, elnDir, mediaDir, mediaDirFor, newExperimentPath, composeElnFile, type ElnFile,
 } from "./elnfile";
 import { calculateEln, fmtMass, fmtVol, fmtMmol as fmtMmolBase, fmtEq, characterizationTemplate, type ElnData, type ElnCompound, type Role, type CalcRow } from "../../src/chem/eln";
 import { parseAny, looksLikeSmiles } from "../../src/chem/index";
@@ -143,8 +146,9 @@ export async function createExperiment(data: ElnData, title?: string) {
   if (t === null) return;
   if (t) data.title = t;
   await app.store.mkdir(elnDir());
-  let path = join(elnDir(), safeName(code) + ".md"), n = 1;
-  while (await app.store.exists(path)) path = join(elnDir(), `${safeName(code)}-${n++}.md`);
+  let path = newExperimentPath(code), n = 1;
+  while (await app.store.exists(path)) path = newExperimentPath(code, n++);
+  await app.store.mkdir(dirname(path));
   await app.store.write(path, newExperimentText(code, data));
   app.go("#/eln/" + encodeURIComponent(path));
 }
@@ -161,8 +165,8 @@ export async function experimentView(root: HTMLElement, path: string) {
   const imgCache = new Map<string, string>();
   const mediaFiles = new Map<string, string>(); // name -> path
   const indexMedia = async () => {
-    for (const dir of [mediaDir(), elnDir()]) {
-      try { for (const e of await app.store.list(dir)) if (e.kind === "file" && /\.(png|jpe?g|gif|webp|svg)$/i.test(e.name)) mediaFiles.set(e.name, e.path); } catch { /* none */ }
+    for (const dir of new Set([mediaDirFor(path), mediaDir(), elnDir()])) {
+      try { for (const e of await app.store.list(dir)) if (e.kind === "file" && !/\.md$/i.test(e.name) && !mediaFiles.has(e.name)) mediaFiles.set(e.name, e.path); } catch { /* none */ }
     }
   };
   await indexMedia();
@@ -171,7 +175,7 @@ export async function experimentView(root: HTMLElement, path: string) {
     if (!p || imgCache.has(name)) return;
     try { const u = URL.createObjectURL(await app.store.readBlob(p)); objectUrls.push(u); imgCache.set(name, u); } catch { /* */ }
   };
-  for (const m of f.body.matchAll(/!\[\[([^\]|]+)/g)) await loadImg(m[1].trim());
+  for (const m of f.body.matchAll(/!\[\[([^\]|]+)/g)) if (attachKind(m[1].trim()) === "image") await loadImg(m[1].trim());
 
   const save = async (mut?: (d: ElnData) => void) => {
     if (mut) mut(f.data);
@@ -420,6 +424,7 @@ export async function experimentView(root: HTMLElement, path: string) {
     if (!running) save((x) => { x.status = "Running"; x.started ??= localStamp(); });
   });
   lbBtn("📷 Photo", "Take or choose a photo", () => addPhoto());
+  lbBtn("📎 Attach", "Attach files: spectra (JCAMP-DX), Excel/CSV tables, PDFs, images or any other file. They are kept with the experiment and shown in the notes.", () => attachFiles());
   lbBtn("🧪 Work-up", "Work-up / purification step", () => stepDialog("Work-up/Purification", WORK));
   lbBtn("📊 Characterization", "Insert NMR / HRMS / EA template for the product", () => {
     const p = f.data.products?.find((x) => x.smiles);
@@ -466,14 +471,92 @@ export async function experimentView(root: HTMLElement, path: string) {
       const d = new Date();
       const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
       const name = `${safeName(String(f.data.code ?? "photo"))}-${stamp}.jpg`;
-      await app.store.mkdir(mediaDir());
-      await app.store.write(join(mediaDir(), name), blob);
-      mediaFiles.set(name, join(mediaDir(), name));
+      const mdir = mediaDirFor(f.path);
+      await app.store.mkdir(mdir);
+      await app.store.write(join(mdir, name), blob);
+      mediaFiles.set(name, join(mdir, name));
       const u = URL.createObjectURL(blob); objectUrls.push(u); imgCache.set(name, u);
       const cap = await prompt("Photo caption", "e.g. reaction mixture after 2 h", "");
       setBody(insertIntoSection(f.body, EXP, "Experimental", `![[${name}]]\n*Photo (${nowHM()})${cap ? ": " + cap : ""}*`, { date: true }));
-      toast("Photo saved to " + mediaDir(), "ok");
+      toast("Photo saved to " + mediaDirFor(f.path), "ok");
     } catch (e: any) { toast("Could not add the photo: " + (e?.message ?? e), "err"); }
+  }
+
+  async function uniquePath(dir: string, name: string) {
+    let p = join(dir, name), n = 1;
+    const dot = name.lastIndexOf(".");
+    while (await app.store.exists(p)) p = join(dir, dot > 0 ? `${name.slice(0, dot)}-${n++}${name.slice(dot)}` : `${name}-${n++}`);
+    return p;
+  }
+  async function attachFiles() {
+    const files = await pickFiles("", true);
+    if (!files.length) return;
+    const dir = mediaDirFor(f.path);
+    await app.store.mkdir(dir);
+    const parts: string[] = [];
+    for (const file of files) {
+      try {
+        const p = await uniquePath(dir, safeName(file.name));
+        await app.store.write(p, file);
+        const name = basename(p);
+        mediaFiles.set(name, p);
+        if (attachKind(name) === "image") { const u = URL.createObjectURL(file); objectUrls.push(u); imgCache.set(name, u); }
+        parts.push(attachMarkdown(name));
+      } catch (e: any) { toast(`Could not attach ${file.name}: ${e?.message ?? e}`, "err"); }
+    }
+    if (parts.length) { setBody(insertIntoSection(f.body, ANALYT, "Analytical Data", parts.join("\n\n"), { date: true })); toast(`${parts.length} file${parts.length > 1 ? "s" : ""} attached in ${dir}`, "ok"); }
+  }
+  async function annotateImage(name: string) {
+    const p = mediaFiles.get(basename(name)) ?? mediaFiles.get(name);
+    if (!p) { toast("Image file not found", "err"); return; }
+    const host = h("div");
+    const ann = await mountAnnotator(host, await app.store.readBlob(p), (label) => prompt(label, "Text on the image"));
+    const ok = await dialog("Annotate " + basename(p) + " (the original is kept)", host, [{ label: "Cancel", value: false }, { label: "Save annotated copy", value: true, primary: true }], { wide: true });
+    try {
+      if (!ok || !ann.changed()) return;
+      const blob = await ann.toBlob();
+      const out = await uniquePath(dirname(p), stem(basename(p)) + "-annotated.png");
+      await app.store.write(out, blob);
+      const nm = basename(out);
+      mediaFiles.set(nm, out);
+      const u = URL.createObjectURL(blob); objectUrls.push(u); imgCache.set(nm, u);
+      const re = new RegExp(`!\\[\\[${name.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&")}(\\|[^\\]]*)?\\]\\]`);
+      const m = re.exec(f.body);
+      setBody(m ? f.body.slice(0, m.index + m[0].length) + `\n![[${nm}]]` + f.body.slice(m.index + m[0].length) : insertIntoSection(f.body, EXP, "Experimental", `![[${nm}]]`, { date: true }));
+    } finally { ann.destroy(); }
+  }
+  /** Show chem-attach blocks and ![[x.jdx/xlsx/pdf]] embeds; make images and file links clickable. */
+  function hydrateNotes() {
+    for (const box of Array.from(notesView.querySelectorAll<HTMLElement>(".md-attach"))) {
+      const o = parseAttachBlock(box.dataset.src ?? "");
+      const p = mediaFiles.get(basename(o.file)) ?? mediaFiles.get(o.file);
+      if (!p) { box.innerHTML = `<span class="md-missing">📎 ${o.file} (not found next to this experiment)</span>`; continue; }
+      void app.store.readBlob(p).then(async (b) => renderAttachment(box, basename(p), await b.arrayBuffer(), fileActions(p, b), { caption: o.caption, height: o.height, width: o.width }))
+        .catch((e) => { box.textContent = `${o.file}: ${e?.message ?? e}`; });
+    }
+    for (const img of Array.from(notesView.querySelectorAll<HTMLImageElement>("img[data-name]"))) {
+      img.style.cursor = "pointer";
+      img.onclick = (ev) => { ev.stopPropagation(); popupMenu(ev, [{ label: "✏️ Annotate a copy", action: () => void annotateImage(img.dataset.name!) }, { label: "Open full size", action: () => window.open(img.src, "_blank") }]); };
+    }
+    for (const a of Array.from(notesView.querySelectorAll<HTMLAnchorElement>("a.md-file"))) {
+      a.onclick = async (ev) => {
+        ev.preventDefault(); ev.stopPropagation();
+        const p = mediaFiles.get(basename(a.dataset.file!)) ?? mediaFiles.get(a.dataset.file!);
+        if (!p) { toast("File not found", "err"); return; }
+        const b = await app.store.readBlob(p);
+        const acts = fileActions(p, b);
+        (acts.open ?? acts.download)?.();
+      };
+    }
+  }
+  function fileActions(p: string, b: Blob): AttachActions {
+    const st = app.store as Store & { openExternal?: (path: string) => Promise<void> };
+    return {
+      open: st.openExternal ? () => { st.openExternal!(p).catch((e) => toast("Could not open: " + (e?.message ?? e), "err")); } : undefined,
+      download: () => download(basename(p), b),
+      annotate: attachKind(p) === "image" ? () => void annotateImage(basename(p)) : undefined,
+      copied: (m) => toast(m + ". Paste it into Excel.", "ok"),
+    };
   }
 
   // ---------------------------------------------------------------- notes
@@ -495,7 +578,7 @@ export async function experimentView(root: HTMLElement, path: string) {
     if (v) { autosize(); notesEdit.focus(); }
   }
   const autosize = () => { notesEdit.style.height = "auto"; notesEdit.style.height = Math.max(300, notesEdit.scrollHeight + 4) + "px"; };
-  function drawNotes() { notesView.innerHTML = renderMarkdown(f.body, (n) => imgCache.get(n) ?? imgCache.get(basename(n)) ?? null) || `<p class="muted">Empty — double-click to write.</p>`; }
+  function drawNotes() { notesView.innerHTML = renderMarkdown(f.body, (n) => imgCache.get(n) ?? imgCache.get(basename(n)) ?? null) || `<p class="muted">Empty — double-click to write.</p>`; hydrateNotes(); }
   function setBody(b: string) {
     f.body = b;
     if (editing) { notesEdit.value = b; autosize(); } else drawNotes();
@@ -568,7 +651,7 @@ function editable(cell: HTMLElement, raw: string, type: "text" | "number", commi
   cell.addEventListener("pointerup", (e) => { if (e.pointerType !== "mouse") start(e); });
 }
 
-async function downscale(file: File, max: number): Promise<Blob> {
+export async function downscale(file: File, max: number): Promise<Blob> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();

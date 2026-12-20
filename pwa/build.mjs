@@ -34,6 +34,16 @@ await esbuild.build({
   bundle: true, format: "iife", target: "es2020", minify: !dev, sourcemap: dev, legalComments: "none", charset: "utf8", logLevel: "info",
 });
 
+// calculators, HTE planner and route map: the Obsidian plugin's own tools on a small stand-in for the
+// Obsidian API (src/obsidian-lite.ts); separate script, loaded when one of those pages is opened
+await esbuild.build({
+  entryPoints: [join(here, "src/labviews.ts")],
+  outfile: join(out, "labs.js"),
+  bundle: true, format: "iife", target: "es2020", loader: { ".css": "text" },
+  alias: { obsidian: join(here, "src/obsidian-lite.ts") },
+  minify: !dev, sourcemap: dev, legalComments: "none", charset: "utf8", logLevel: "info",
+});
+
 // new cache name for every build, so installed apps pick up the update
 const version = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12);
 const sw = join(out, "sw.js");

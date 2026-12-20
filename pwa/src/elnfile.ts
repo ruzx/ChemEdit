@@ -4,8 +4,10 @@ import { parseAny, docToSmiles, reactionRoles } from "../../src/chem/index";
 import { buildGraph, components, newId, type ChemDoc } from "../../src/chem/model";
 import { characterizationTemplate, type ElnData, type ElnCompound } from "../../src/chem/eln";
 import { app } from "./state";
-import { join, stem, kvGet, kvSet, type Entry } from "./store";
+import { join, stem, dirname, basename, safeName, kvGet, kvSet, type Entry } from "./store";
 import { settings } from "./ui";
+import { matchExperiment, attachMarkdown } from "../../src/attach/inbox";
+import { attachKind } from "../../src/attach/view";
 
 export const STATUSES = ["Planned", "Running", "Work-up", "Purification", "Completed", "Failed", "On hold"];
 
@@ -84,6 +86,18 @@ export function composeElnFile(f: ElnFile): string {
 export function elnDir() { return settings().elnFolder.replace(/^\/|\/$/g, ""); }
 export function mediaDir() { return join(elnDir(), "media"); }
 
+/** Folder note: ELN/EXP-001/EXP-001.md, the note named like its folder (same rule as the Folder Notes plugin). */
+export function isFolderNote(path: string) { const d = dirname(path); return !!d && stem(path) === basename(d); }
+/** Where photos, TLC images and attachments of this experiment go: its own folder, or the shared media folder. */
+export function mediaDirFor(path: string) { return isFolderNote(path) ? dirname(path) : mediaDir(); }
+/** Path for a new experiment note (folder note when that setting is on). */
+export function newExperimentPath(code: string, n = 0) {
+  const name = safeName(code) + (n ? `-${n}` : "");
+  return settings().elnFolderNotes ? join(elnDir(), name, name + ".md") : join(elnDir(), name + ".md");
+}
+/** Experiment-code pattern from the settings, e.g. EXP-001 / EXP_12 / EXP 7. */
+export function codeRe(flags = "i") { return new RegExp(`^${escRe(settings().codePrefix || "EXP")}[-_ ]?\\d+`, flags); }
+
 /** Run async jobs with limited parallelism (file handles are slow one by one, but too many at once stall). */
 export async function pool<T, R>(items: T[], n: number, fn: (x: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
@@ -101,7 +115,9 @@ const escRe = (s: string) => s.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
 export function experimentNameFilter(): (name: string, kind: "file" | "dir") => boolean {
   const s = settings();
   const re = s.elnAllNotes ? /\.md$/i : new RegExp(`^${escRe(s.codePrefix || "EXP")}[-_ ]?\\d+.*\\.md$`, "i");
-  return (name, kind) => kind === "dir" ? (s.elnSubfolders && name !== "media" && !name.startsWith("_")) : re.test(name);
+  const dirRe = codeRe();
+  // experiment folders (EXP-001/) are always looked into, project folders only with the sub-folder setting
+  return (name, kind) => kind === "dir" ? (dirRe.test(name) || (s.elnSubfolders && name !== "media" && !name.startsWith("_"))) : re.test(name);
 }
 
 /** Matching note files (names only, or with size/date). Only the experiments folder unless sub-folders are enabled. */
@@ -304,4 +320,88 @@ export function nextStepNo(body: string, section: RegExp): number {
   let max = 0;
   for (let i = s + 1; i < lines.length && !/^##?\s/.test(lines[i]); i++) { const m = /^(\d+)\.\s/.exec(lines[i]); if (m) max = Math.max(max, +m[1]); }
   return max + 1;
+}
+
+/**
+ * Move single-note experiments into their own folders: ELN/EXP-001.md → ELN/EXP-001/EXP-001.md, together with the
+ * images and files the note embeds or links (![[x.jpg]] / [[x.xlsx]]) when they sit in the shared media folder.
+ * Links are by file name, so they keep working. Nothing is overwritten: an existing target is skipped.
+ */
+export async function moveExperimentsToFolders(onProgress?: (done: number, total: number) => void): Promise<{ moved: number; files: number; skipped: string[] }> {
+  const list = (await listExperiments()).filter((f) => !isFolderNote(f.path));
+  const media = new Map<string, string>();
+  for (const dir of [mediaDir(), elnDir()]) {
+    try { for (const e of await app.store.list(dir)) if (e.kind === "file" && !/\.md$/i.test(e.name)) media.set(e.name, e.path); } catch { /* none */ }
+  }
+  const move = async (from: string, to: string) => { await app.store.write(to, await app.store.readBlob(from)); await app.store.remove(from); };
+  let moved = 0, files = 0, done = 0;
+  const skipped: string[] = [];
+  for (const f of list) {
+    const name = stem(f.path);
+    const dir = join(dirname(f.path), name);
+    const target = join(dir, name + ".md");
+    if (await app.store.exists(target)) { skipped.push(f.path); onProgress?.(++done, list.length); continue; }
+    await app.store.mkdir(dir);
+    const text = await app.store.read(f.path);
+    for (const m of text.matchAll(/!?\[\[([^\]|#]+)/g)) {
+      const ref = basename(m[1].trim());
+      const src = media.get(ref);
+      if (!src || /\.md$/i.test(ref)) continue;
+      const to = join(dir, ref);
+      if (await app.store.exists(to)) continue;
+      try { await move(src, to); media.delete(ref); files++; } catch { /* leave it where it is */ }
+    }
+    await app.store.write(target, text);
+    await app.store.remove(f.path);
+    moved++;
+    onProgress?.(++done, list.length);
+  }
+  return { moved, files, skipped };
+}
+
+// ---------------------------------------------------------------- inbox: files named with an experiment code
+export interface InboxResult { filed: Array<{ name: string; code: string; path: string }>; left: string[] }
+
+/** Files waiting in the inbox folder (names only). */
+export async function inboxFiles(): Promise<string[]> {
+  const dir = (settings().inboxFolder || "").replace(/^\/|\/$/g, "");
+  if (!dir) return [];
+  try { return (await app.store.list(dir, { noStat: true })).filter((e) => e.kind === "file" && !e.name.startsWith(".") && !/\.md$/i.test(e.name)).map((e) => e.name); } catch { return []; }
+}
+
+/**
+ * Move every inbox file whose name holds an experiment code (EXP-450_1H.jdx, "IMG EXP450.jpg") into that experiment
+ * (its own folder, or the media folder) and show it in the note: photos under Experimental, the rest under
+ * Analytical Data. Files without a matching code stay in the inbox.
+ */
+export async function fileInbox(): Promise<InboxResult> {
+  const dir = (settings().inboxFolder || "").replace(/^\/|\/$/g, "");
+  const names = await inboxFiles();
+  const out: InboxResult = { filed: [], left: [] };
+  if (!names.length) return out;
+  const exps = (await listExperiments()).map((f) => ({ code: String(f.data.code ?? stem(f.path)), path: f.path }));
+  const prefix = settings().codePrefix || "EXP";
+  const byNote = new Map<string, string[]>();
+  for (const name of names) {
+    const hit = matchExperiment(name, prefix, exps);
+    if (!hit) { out.left.push(name); continue; }
+    const target = mediaDirFor(hit.path);
+    await app.store.mkdir(target);
+    let to = join(target, name), n = 1;
+    const dot = name.lastIndexOf(".");
+    while (await app.store.exists(to)) to = join(target, dot > 0 ? `${name.slice(0, dot)}-${n++}${name.slice(dot)}` : `${name}-${n++}`);
+    const from = join(dir, name);
+    await app.store.write(to, await app.store.readBlob(from));
+    await app.store.remove(from);
+    out.filed.push({ name: basename(to), code: hit.code, path: hit.path });
+    (byNote.get(hit.path) ?? byNote.set(hit.path, []).get(hit.path)!).push(basename(to));
+  }
+  for (const [path, files] of byNote) {
+    const f = await loadExperiment(path);
+    const imgs = files.filter((x) => attachKind(x) === "image"), rest = files.filter((x) => attachKind(x) !== "image");
+    if (imgs.length) f.body = insertIntoSection(f.body, /experimental|procedure/i, "Experimental", imgs.map((x) => attachMarkdown(x, "from the inbox")).join("\n\n"), { date: true });
+    if (rest.length) f.body = insertIntoSection(f.body, /analytical|characteri/i, "Analytical Data", rest.map((x) => attachMarkdown(x)).join("\n\n"), { date: true });
+    await saveExperiment(f);
+  }
+  return out;
 }

@@ -7,6 +7,7 @@ import { layoutDoc, arrangeDoc } from "./layout";
 import { reactionRoles, Role, kekulize } from "./smiles";
 import { expandAbbreviations, lookupAbbreviation } from "./abbrev";
 import { richRuns, runsToCdxml, plainOf } from "./richtext";
+import { journalStyle } from "./journals";
 
 // ------------------------------------------------------------------ RXN
 
@@ -792,10 +793,11 @@ function hasArrowSibling(parent: XNode | null, g: XNode) {
 
 export function writeCdxml(src: ChemDoc): string {
   if (src.cdxmlSource) { const r = writeCdxmlFaithful(src); if (r) return r; }
-  const st = src.style;
+  // a drawing without its own ChemDraw style is written in the default journal style (ACS 1996 unless set otherwise)
+  const st = src.style ?? journalStyle();
   // colour table: 2 = white (background), 3 = black (foreground), then every colour used
   const palette = ["#ffffff", "#000000"];
-  const { body } = cdxmlBody(src, { palette });
+  const { body } = cdxmlBody(src, { palette, BL: st.bondLength });
   const f2 = (v: number) => v.toFixed(2);
   const styleAttrs = st
     ? `BondLength="${f2(st.bondLength)}" LineWidth="${f2(st.lineWidth)}" BoldWidth="${f2(st.boldWidth)}" HashSpacing="${f2(st.hashSpacing)}" MarginWidth="${f2(st.marginWidth)}" BondSpacing="${st.bondSpacing}" LabelFont="3" LabelSize="${st.labelSize}" LabelFace="96" CaptionFont="3" CaptionSize="${st.captionSize}"`

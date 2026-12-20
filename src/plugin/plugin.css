@@ -601,7 +601,7 @@
 .ce-nmr-tablewrap{max-height:220px;overflow:auto;margin-top:6px}
 .ce-nmr-table{width:100%;border-collapse:collapse;font-size:var(--font-ui-small)}
 .markdown-rendered .ce-nmr-table th,.markdown-rendered .ce-nmr-table td,.ce-nmr-table th,.ce-nmr-table td{padding:3px 8px;border:none;border-bottom:1px solid var(--background-modifier-border);text-align:left}
-.ce-nmr-table th{color:var(--text-muted);font-weight:600;font-size:var(--font-ui-smaller);text-transform:uppercase;letter-spacing:.03em;background:none}
+.ce-nmr-table th{color:var(--text-muted);font-weight:600;font-size:var(--font-ui-smaller);letter-spacing:.03em;background:none}
 .ce-nmr-table tr{cursor:pointer}
 .ce-nmr-table tr.is-hl td{background:rgba(var(--color-orange-rgb),.12)}
 .ce-nmr-num{font-variant-numeric:tabular-nums;font-weight:600}
@@ -976,3 +976,136 @@ g.ce-sp-reag{color:var(--text-normal)}
 .ce-sp.is-editing .ce-sp-vp{cursor:default}
 /* the old in-flow edit toolbar and hint are gone */
 .ce-sp-editbar,.ce-sp-hint{display:none}
+
+/* ---- status board (lab.ts pageBoard, ```eln-board) */
+.ce-board{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:10px;overflow-x:auto;padding-bottom:6px;margin-bottom:16px}
+.ce-board-col{background:var(--background-secondary);border:1px solid var(--background-modifier-border);border-radius:var(--radius-l);padding:8px;min-height:90px;display:flex;flex-direction:column;gap:6px;transition:background .12s}
+.ce-board-col.is-over{background:var(--background-modifier-hover);border-color:var(--interactive-accent)}
+.ce-board-head{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:0 2px 4px}
+.ce-board-card{background:var(--background-primary);border:1px solid var(--background-modifier-border);border-radius:var(--radius-m);padding:7px 8px;font-size:var(--font-ui-small);cursor:grab;display:flex;flex-direction:column;gap:3px}
+.ce-board-card:hover{border-color:var(--interactive-accent)}
+.ce-board-card.is-drag{opacity:.45}
+.ce-board-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.ce-board-top .ce-lab-badge{font-size:10px;padding:0 6px}
+.ce-board-code{font-weight:650;color:var(--text-accent);white-space:nowrap}
+.ce-board-meta{font-size:var(--font-ui-smaller)}
+.ce-board-h{margin:14px 0 8px}
+.ce-board-projects{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.ce-board-proj{display:flex;flex-direction:column;gap:6px}
+.ce-board-bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--background-secondary)}
+.ce-board-bar .ok{background:var(--color-green)}.ce-board-bar .act{background:var(--color-orange)}.ce-board-bar .bad{background:var(--color-red)}
+.ce-board-warn{color:var(--color-orange);font-size:var(--font-ui-smaller)}
+.ce-board-actions{display:flex;gap:6px;flex-wrap:wrap}
+.ce-lab.is-embed .ce-board{max-height:70vh}
+@media (max-width:900px){.ce-board{grid-template-columns:repeat(7,170px)}}
+
+/* ---- attachments (attachments.ts) */
+.ce-annotate-modal{width:min(980px,96vw);max-width:96vw}
+.ce-attach-embed{margin:6px 0}
+
+/* ---- simple HTE plate planner ---- */
+.ce-pl-head{display:flex;align-items:center;gap:10px;padding:4px 2px 12px}
+.ce-pl-icon{display:flex;color:var(--text-accent)}
+.ce-pl-titles{flex:1;min-width:0}
+.ce-pl-titlein{width:100%;border:none;background:transparent;font-size:1.15em;font-weight:600;padding:0}
+.ce-pl-titlein:focus{outline:none;border-bottom:1px solid var(--background-modifier-border)}
+.ce-pl-sub{font-size:.82em;color:var(--text-muted)}
+.ce-pl-adv,.ce-pl-add{border:1px solid var(--background-modifier-border);background:var(--background-primary);border-radius:6px;padding:4px 10px;font-size:.85em;cursor:pointer}
+.ce-pl-adv:hover,.ce-pl-add:hover{background:var(--background-modifier-hover)}
+.ce-pl-bar{display:flex;justify-content:flex-end;padding-bottom:8px}
+.ce-pl-step{border-top:1px solid var(--background-modifier-border);padding:12px 0}
+.ce-pl-steph{display:flex;align-items:baseline;gap:8px;padding-bottom:8px}
+.ce-pl-num{width:20px;height:20px;border-radius:50%;background:var(--text-accent);color:var(--text-on-accent);font-size:.75em;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.ce-pl-title{font-weight:600}
+.ce-pl-hint{font-size:.8em;color:var(--text-muted)}
+.ce-pl-axes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.ce-pl-axis{border:1px solid var(--background-modifier-border);border-radius:8px;padding:10px}
+.ce-pl-axish{display:flex;flex-direction:column;gap:4px;padding-bottom:8px}
+.ce-pl-axisl{font-size:.78em;color:var(--text-muted)}
+.ce-pl-axisname{font-weight:600}
+.ce-pl-levels{display:flex;flex-direction:column;gap:6px}
+.ce-pl-level{display:flex;align-items:center;gap:6px}
+.ce-pl-level input{min-width:0}
+.ce-pl-level input[type=text]{flex:1}
+.ce-pl-tag{width:20px;text-align:center;font-size:.8em;color:var(--text-muted);flex:none}
+.ce-pl-num-in{width:72px;flex:none}
+.ce-pl-cond{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;padding-top:12px}
+.ce-pl-field{display:flex;flex-direction:column;gap:3px}
+.ce-pl-field label{font-size:.76em;color:var(--text-muted)}
+.ce-pl-tablewrap{overflow-x:auto}
+.ce-pl-table{width:100%;border-collapse:collapse;font-size:.88em}
+.ce-pl-table th,.ce-pl-table td{border-bottom:1px solid var(--background-modifier-border);padding:4px 6px;text-align:left}
+.ce-pl-table th{font-size:.78em;color:var(--text-muted);font-weight:500}
+.ce-pl-table input[type=text]{width:100%}
+.ce-pl-how{color:var(--text-muted);font-size:.9em}
+.ce-pl-plate{border-collapse:separate;border-spacing:4px}
+.ce-pl-plate th{font-size:.78em;font-weight:500;color:var(--text-muted);text-align:center;max-width:120px}
+.ce-pl-plate .ce-pl-rowh{text-align:right;padding-right:6px}
+.ce-pl-corner{color:var(--text-faint)}
+.ce-pl-well{border:1px solid var(--background-modifier-border);border-radius:6px;width:72px;height:44px;text-align:center;background:var(--background-primary)}
+.ce-pl-well.is-filled{border-color:transparent}
+.ce-pl-well.is-skip{opacity:.4}
+.ce-pl-yield{width:100%;height:100%;border:none;background:transparent;text-align:center;font-weight:600;color:inherit}
+.ce-pl-well.is-filled .ce-pl-yield{color:#fff}
+.ce-pl-yield:focus{outline:none}
+.ce-pl-foot{display:flex;align-items:center;gap:10px;padding-top:10px;flex-wrap:wrap}
+.ce-pl-best{font-size:.85em;color:var(--text-muted)}
+.ce-pl-paste{display:flex;flex-direction:column;gap:6px;padding-top:8px;max-width:520px}
+.ce-pl-paste textarea{width:100%;font-family:var(--font-monospace)}
+.ce-pl-warn{display:flex;align-items:center;gap:6px;font-size:.85em;color:var(--text-warning);padding-top:6px}
+
+/* sized embeds: ![[file.cdxml|400x300]] */
+.chemedit-embed.has-size{overflow:hidden}
+.chemedit-embed.has-size svg,.chemedit-embed[style*="width"] svg{max-width:100%;height:auto}
+.chemedit-embed.has-size svg{max-height:inherit;width:auto}
+
+/* saved views and experiment colouring */
+.ce-lab-viewbtn{font-size:var(--font-ui-smaller);padding:2px 8px}
+.ce-lab-minyield{width:92px}
+.ce-lab-card.has-yield-color{border-left:4px solid var(--ce-yield)}
+.clickable-icon.is-active{color:var(--text-accent);background:var(--background-modifier-hover)}
+
+/* context panel (side pane) */
+.ce-ctx{padding:10px 12px;font-size:var(--font-ui-small)}
+.ce-ctx-head{padding-bottom:8px}
+.ce-ctx-title{font-weight:600;font-size:var(--font-ui-medium);overflow-wrap:anywhere}
+.ce-ctx-sub,.ce-ctx-muted{color:var(--text-muted);font-size:var(--font-ui-smaller)}
+.ce-ctx-empty{color:var(--text-muted);padding:16px 4px}
+.ce-ctx-sec{border-top:1px solid var(--background-modifier-border);padding:6px 0}
+.ce-ctx-sech{display:flex;align-items:center;gap:4px;cursor:pointer;font-weight:600;padding:2px 0;user-select:none}
+.ce-ctx-chev{display:inline-flex;width:16px;color:var(--text-muted)}
+.ce-ctx-sec.is-closed .ce-ctx-secb{display:none}
+.ce-ctx-secb{padding:4px 0 2px 0}
+.ce-ctx-struct{display:flex;justify-content:center;background:var(--background-primary);border-radius:6px;padding:4px}
+.ce-ctx-struct svg{max-width:100%;height:auto}
+.ce-ctx-props{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;padding-top:6px}
+.ce-ctx-k{color:var(--text-muted)}
+.ce-ctx-row{padding:4px 6px;border-radius:5px}
+.ce-ctx-row.is-link{cursor:pointer}
+.ce-ctx-row.is-link:hover{background:var(--background-modifier-hover)}
+.ce-ctx-main{font-weight:500}
+.ce-ctx-tag{font-size:var(--font-ui-smaller);color:var(--text-accent);margin-right:6px}
+.ce-ctx-yield{float:right;color:var(--text-muted)}
+.ce-ctx-label{font-size:var(--font-ui-smaller);color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em;padding:6px 0 2px}
+.ce-ctx-links{display:flex;flex-wrap:wrap;gap:6px 12px}
+.ce-ctx-actions{display:flex;flex-direction:column;gap:4px}
+.ce-ctx-act{display:flex;align-items:center;gap:6px;justify-content:flex-start;font-size:var(--font-ui-smaller)}
+
+/* ---- Lab: find in vault, feature grid, feedback ---- */
+.ce-lab-btnicon{display:inline-flex}
+.ce-lab-btnicon svg{width:14px;height:14px}
+.ce-lab-gap{margin-bottom:14px}
+.ce-lab-findrow{display:flex;gap:6px;margin:8px 0;flex-wrap:wrap}
+.ce-lab-findinp{flex:1;min-width:200px;font-family:var(--font-monospace)}
+.ce-lab-findrow button{display:inline-flex;align-items:center;gap:5px}
+.ce-lab-findlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:2px 12px;margin-top:6px}
+.ce-lab-features{margin:4px 0 14px}
+.ce-lab-features>summary{cursor:pointer;font-weight:600;padding:6px 0}
+.ce-lab-featgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;margin-top:8px}
+.ce-lab-feat{border:1px solid var(--background-modifier-border);border-radius:var(--radius-l);padding:10px 12px;cursor:pointer;display:flex;flex-direction:column;gap:3px;background:var(--background-secondary)}
+.ce-lab-feat:hover,.ce-lab-feat:focus-visible{border-color:var(--interactive-accent)}
+.ce-lab-featicon{color:var(--interactive-accent)}
+.ce-lab-featicon svg{width:19px;height:19px}
+.ce-lab-navsmall{font-size:var(--font-ui-smaller)}
+.ce-fb-text{width:100%;min-height:130px;resize:vertical;margin:6px 0 10px}
+.ce-fb-info{font-size:var(--font-ui-smaller);white-space:pre-wrap;background:var(--background-secondary);border-radius:var(--radius-m);padding:8px 10px;max-height:180px;overflow:auto;margin:6px 0 10px}

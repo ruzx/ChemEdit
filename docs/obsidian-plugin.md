@@ -1,6 +1,8 @@
-# ChemEdit for Obsidian (ChemEdit Universal) — v1.11.0
+# ChemEdit for Obsidian (ChemEdit Universal) — v1.12.0
 
 A lightweight chemical structure editor for Obsidian with **zero runtime dependencies**. No Ketcher, no OpenChemLib, no iframes, no WASM.
+
+![ChemEdit for Obsidian: lab notebook, search, substructure search, route map, synthesis plan and NMR prediction](chemedit-demo.gif)
 
 | | ChemEdit 1.x (Ketcher) | ChemEdit 2.0 |
 |---|---|---|
@@ -12,10 +14,36 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
 
 ---
 
+## 1.12.0 — faithful CDXML display
+
+Opening a `.cdxml` file (or a ` ```cdxml ` block) now draws it much closer to how desktop drawing programs show it. Faithful CDXML saving from 1.11.0 still applies on top: untouched objects are written back exactly as they were.
+- **Document style** is read from the file (bond length, line width, bold width, hash spacing, bond spacing, margin, label and caption size, fonts), so ACS 1996 and the "New Document" style keep their own proportions.
+- **Colours** from the colour table on labels, bonds, text, arrows and shapes. Black follows the theme ink, so dark mode still works. Heteroatoms are no longer auto-coloured in CDXML files.
+- **Atom labels** as the original file placed them: labelled carbons (CH₃) stay visible, right-justified labels (HO, H₃N⁺, MeO) keep the H or group on the left, nickname text is never re-ordered.
+- **Bond styles**: bold, dashed, hashed, dotted, hollow wedge, dative and hydrogen bonds, plus the second line of a double bond (`Display2`). `DoublePosition` Left/Right is read the right way round. Inner ring lines end on the angle bisector.
+- **Text** keeps its runs: sub/superscripts, bold, italic, formula style, size, font, colour, multi-line, and left/centre/right justification.
+- **Checked against 111 real CDXML files**: stale `LineStarts` left from earlier edits are ignored, rotated text (`RotationAngle`), oxidation states on atom labels (Coᴵᴵᴵ), polymer bracket labels (n, m, x) without the hidden usage tag, single-bracket direction, bond `highlightColor` bands, aromatic bonds with a dashed second line, and pasted pictures (the bitmap inside the embedded metafile).
+- **Arrows**: curved (arc) arrows, half heads, hollow and open heads, standard head sizes, bold/dashed shafts, crossed (no-go) arrows.
+- **Shapes**: brackets (round, square, curly), rectangles (round-edge, dashed, shadow, shaded), ovals and circles, plain lines, and charge/radical symbols. Shapes now count as tracked objects for faithful saving.
+- When an edited object is rewritten, it keeps its bond styles and colours (using the file's own colour table).
+- **Highlights**: coloured ring fills (ColoredMolecularArea, drawn behind everything and stopping at atom labels), highlight boxes behind labels (`highlightColor`), solid filled boxes with their corner radius, filled-orbital dots, and "⚫" dot labels drawn as real dots in their colour. All are kept when saving.
+- Text with **mixed colours** keeps each run's colour (black conditions with a blue electrochemistry line), bold group labels (**Ph**, **Me**) stay bold, right-attached group labels read as the original file shows them (CF₃ → F₃C, CO₂Me → MeO₂C), and a formula count in its own run is a subscript (Cl₂).
+- **Text layout as the original file lays it out**: line breaks from `LineStarts` (including lines the drawing program wrapped itself), "variable" line height (tighter lines, blank lines take no room), runs without a colour drawn black, H drawn under or over its atom (`LabelAlignment` Below/Above), query "*" tags next to atoms, and filled ovals painted behind structures in the file's drawing order.
+- **Double-click selects a structure** in the editor (select tool). To relabel an atom, double-click it with the text tool, press Q over it, or use its right-click menu.
+- **Saving structure files** setting: save every change automatically, save CDXML/CDX files (.cdxml, .cdx) only on Ctrl/⌘+S (default, so a CDXML file is never rewritten by accident), or save everything only on Ctrl/⌘+S. Without autosave, the tab shows ● while there are unsaved changes, and there is a save button plus the "Save structure file" command.
+- Per-object style: bond spacing and line width set on a bond, fragment or group (not only the document) are now used.
+- Fixed: expanding an abbreviation (OMe, CO2Et…) could throw the extra atoms far away from the structure, for example when saving an edited CDXML or exporting a Molfile.
+- **Drawing style** setting: *ACS Document 1996* (default) or *RSC*, with the line widths, wedges, hash and double-bond spacing of the standard journal style sheets. It is used in notes, exports and CDXML for structures that do not come from a CDXML file; CDXML files keep their own style.
+- **NMR prediction (`chem-nmr`)**:
+  - Fused heteroaromatics are no longer predicted as symmetric. Indole H4/H7/H6/H5 come out as 7.61/7.40/7.24/7.12 (literature 7.65/7.40/7.19/7.12); benzofuran, benzothiophene and quinoline improve the same way.
+  - Aryl acetates (CH₃ ≈ 2.3), carbamate NH (Boc-NH ≈ 4.8) and anilide NH (≈ 7.35) are now predicted correctly.
+  - The ¹³C tab, zoom and atom numbers stay put when you change MHz or solvent.
+  - The table header reads "δ (ppm)" again, and the solvent label no longer covers nearby peaks.
+
 ## What's new in 1.11.0 — standalone desktop app and faithful CDXML
 
 - **ChemEdit desktop** (`desktop/` in the ChemEdit repository) is a standalone app for Windows, macOS and Linux: the ChemEdit web app (structure library, lab notebook, spectra) in a native window. It opens `.cdxml`, `.cdx`, `.mol`, `.sdf`, `.rxn` and `.ket` files by double-click, drag and drop or the command line, and saves back with Ctrl+S. See [desktop/README.md](../desktop/README.md).
-- **Faithful CDXML saving** (desktop app *and* plugin). When a drawing came from a ChemDraw `.cdxml`, saving it as CDXML writes these back exactly as ChemDraw wrote them:
+- **Faithful CDXML saving** (desktop app *and* plugin). When a drawing came from a `.cdxml`, saving it as CDXML writes these back exactly as they were:
   - the header (document settings, fonts, colours, page);
   - every object you did not touch: styled text, nicknames, coloured labels, rectangles, brackets, curves, images.
 
@@ -32,7 +60,7 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
 - **Zoom control** in the bottom-right corner (−, %, +, fit). The old full-width toolbars and the hint line are gone; **?** in the palette lists the shortcuts.
 
 ### Behaves like a drawing program
-- **Selection:** drag on empty space to draw a selection box, as in ChemDraw; Shift-click adds to it. Arrow keys nudge (Shift = bigger steps).
+- **Selection:** drag on empty space to draw a selection box; Shift-click adds to it. Arrow keys nudge (Shift = bigger steps).
 - **Ctrl/⌘ + A / C / X / V / D:** select all, copy, cut, paste, duplicate.
   - Copied pieces paste into **any other map**, and into notes as valid plan text.
   - A structure that already exists on the target map is linked to, not duplicated or moved.
@@ -42,7 +70,7 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
 
 ### Formula text
 - **Smart (default):** H2SO4, CH2Cl2 and Ph2S+ get sub/superscripts, but lone labels such as **P1**, **C3** or **3a** no longer turn into P₁. Real molecules (O2, N2, N3…) still do. Charges after a formula are superscripted, and bracketed formulas such as (CD3)2S+ are understood.
-- **`formula: on`:** ChemDraw "Formula" style, where every number after a letter is a subscript.
+- **`formula: on`:** "Formula" style, where every number after a letter is a subscript.
 - **`formula: off`:** text exactly as typed.
 - Set it per map in the view panel, or for every map in Settings.
 
@@ -78,12 +106,12 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
 - **Obsidian** (follows your theme), **Paper**, **Night** (dark), **Blueprint**, **Chalkboard** and **Print**. Pick one in the sliders panel, or write `skin: dark` in the block.
 - A skin only recolours the map, so it works in light or dark Obsidian themes alike.
 
-### ChemDraw and deuterium
+### CDXML and deuterium
 - Deuterium survives pasting:
-  - ChemDraw's `CD3` / `D3C` / `OCD3` / `ND2` labels are read as real deuterium atoms, whatever node type ChemDraw used;
+  - `CD3` / `D3C` / `OCD3` / `ND2` labels are read as real deuterium atoms, whatever node type the file uses;
   - Molfile `D` / `T` keep their isotope (they used to become ordinary H).
-- D and T are drawn the ChemDraw way, folded into the label (`CD3`, `D3C`), not as separate ²H atoms.
-- New command **Save clipboard for troubleshooting (ChemDraw paste)**. It saves every clipboard format ChemDraw provides into a vault folder, so a paste problem can be reproduced exactly.
+- D and T are drawn the usual way, folded into the label (`CD3`, `D3C`), not as separate ²H atoms.
+- New command **Save clipboard for troubleshooting (structure paste)**. It saves every clipboard format on the clipboard into a vault folder, so a paste problem can be reproduced exactly.
 
 ### Stylesheet check
 - If `styles.css` is missing or from another version than `main.js`, the plugin now says so at start-up. In 1.7–1.8 an old `styles.css` silently hid group frames, yield pills and the full-screen layout.
@@ -91,7 +119,7 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
 
 ## What's new in 1.8.0
 
-### Synthesis plan: full screen, pictures and ChemDraw on the map
+### Synthesis plan: full screen, pictures and CDXML on the map
 - **Full screen** (⤢ in the map header). The map fills the window and you edit it there. Changes are written straight into the note, so the note no longer scrolls or jumps. Esc or ⤡ returns to the note and keeps your view options.
 - **Steadier in-place editing.** The block keeps its height while Obsidian rebuilds it after a save, so the note no longer collapses and jumps.
 - **Embedded files as nodes:** `![[photo.png]]` and `![[scheme.cdxml]]`.
@@ -101,7 +129,7 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
   - Right-click for **Open file**, **Edit structure file** and **Copy as CDXML**.
   - Embedded files are included in SVG, PNG and CDXML exports.
 - **Paste, like OneNote.** In edit mode, press Ctrl/Cmd+V on the map or use the **Paste** button:
-  - **ChemDraw:** one molecule becomes a structure node. A scheme becomes a `.cdxml` file next to the note, embedded on the map.
+  - **CDXML/CDX:** one molecule becomes a structure node. A scheme becomes a `.cdxml` file next to the note, embedded on the map.
   - **Molfile, SMILES, CDXML or KET text:** a structure node.
   - **Images** (screenshots, TLC photos): saved as attachments and embedded.
   - **Other text:** a label.
@@ -113,13 +141,13 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
   - Yield pills and arrows bring their own colours, so they look right even if the theme's CSS is missing.
   - Long labels wrap instead of being cut off.
 
-### ChemDraw everywhere
-- **Binary CDX reader.** ChemDraw's native clipboard and file format: atoms, bonds, wedges, charges, isotopes, abbreviations, text, plus signs and arrows (including equilibrium, retrosynthetic and "no-go").
-- On the desktop app, the clipboard is read through Electron, which exposes ChemDraw's own formats ("ChemDraw Interchange Format", MDLCT) that a normal web page cannot see.
-- **Structure editor:** Ctrl/Cmd+V of a ChemDraw drawing pastes it onto the canvas.
-- **New command: Paste structure from clipboard (ChemDraw, Molfile, SMILES)**, also in the editor's right-click menu. One molecule becomes a ```` ```smiles ```` block; a scheme becomes a ```` ```cdxml ```` block.
-- **New note blocks:** ```` ```cdxml ```` (ChemDraw) and ```` ```ket ```` (Ketcher) render like ```` ```smiles ````. When edited they are saved in their own format. Every structure block has **Copy as CDXML** and can be converted to CDXML or KET.
-- If nothing can be pasted, the notice lists the clipboard formats it found, which helps diagnose a ChemDraw version that uses different names.
+### CDXML and CDX everywhere
+- **Binary CDX reader.** The common binary clipboard and file format: atoms, bonds, wedges, charges, isotopes, abbreviations, text, plus signs and arrows (including equilibrium, retrosynthetic and "no-go").
+- On the desktop app, the clipboard is read through Electron, which exposes the native chemistry clipboard formats (CDX, MDLCT) that a normal web page cannot see.
+- **Structure editor:** Ctrl/Cmd+V of a copied drawing pastes it onto the canvas.
+- **New command: Paste structure from clipboard (CDX, Molfile, SMILES)**, also in the editor's right-click menu. One molecule becomes a ```` ```smiles ```` block; a scheme becomes a ```` ```cdxml ```` block.
+- **New note blocks:** ```` ```cdxml ```` (CDXML) and ```` ```ket ```` (Ketcher) render like ```` ```smiles ````. When edited they are saved in their own format. Every structure block has **Copy as CDXML** and can be converted to CDXML or KET.
+- If nothing can be pasted, the notice lists the clipboard formats it found, which helps diagnose a drawing program that uses different names.
 
 ## What's new in 1.7.0 — synthesis plans as real roadmaps
 
@@ -134,7 +162,7 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
 | **Retrosynthetic** | `A ==> B` · `A -[cond]=> B` | open double arrow ⇒ |
 | **Fan-out** | `A -[cond]-> {B, C, D}` (also `{A, B} -> C`) | scope or nucleophile screens in one line; the shared conditions are drawn once |
 | **Yield badge** | `-[cond @47%]->` | a green pill on the arrow (red on a failed arrow); any text works, e.g. `@>95:5 dr` |
-| **Structures on arrows** | `-[smiles:CCN(CC)CC + DCM, rt]->` | reagents drawn above the arrow, like ChemDraw; several `smiles:` are allowed, and bracket atoms such as `[Na+]` are fine |
+| **Structures on arrows** | `-[smiles:CCN(CC)CC + DCM, rt]->` | reagents drawn above the arrow; several `smiles:` are allowed, and bracket atoms such as `[Na+]` are fine |
 | **Notes** | `note: [[EXP-7]] "why this route"` or `{note: "…"}` | a note icon with a tooltip, or the text under the node |
 | **Layout and columns** | `layout: TB` · `rank: prio` (also `status`, `group`, or any attribute such as `columns: day`) | left-to-right or top-down flow; columns by priority, status, day… |
 | **Legend** | `legend: on` | explains arrow kinds and status colours, in the map and in SVG/PNG/CDXML exports |
@@ -166,8 +194,8 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
 - Everything round-trips through the text. Groups are written as `group … { }` blocks, fan-outs stay on one line, and attributes are written at a node's first mention.
 
 ### Exports
-- SVG, PNG and ChemDraw CDXML now include group frames, rank columns, the legend, priority badges, yield pills and reagent structures.
-- In CDXML, failed arrows use ChemDraw's crossed "no-go" arrow, equilibria use half-headed double arrows, and retrosynthetic steps use hollow arrows.
+- SVG, PNG and CDXML now include group frames, rank columns, the legend, priority badges, yield pills and reagent structures.
+- In CDXML, failed arrows use the crossed "no-go" arrow, equilibria use half-headed double arrows, and retrosynthetic steps use hollow arrows.
 
 ## What's new in 1.6.1
 - **Fixed (important):** in 1.6.0, saving from the synthesis-plan quick panel could corrupt the note's `eln` block. It cut the first letter off every line and doubled the line breaks, and **Duplicate** copied the corruption. The ELN block is now found line by line (it never crosses into neighbouring lines, and works with Windows line endings), and nothing is written back unless the block parses as an ELN block.
@@ -191,12 +219,12 @@ Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic k
   - **Duplicate**, which repeats the experiment with a new code, status Planned and results cleared, and places the copy in parallel on the map;
   - **NMR**, which copies a `chem-nmr` block.
 - **Export (⤓):**
-  - **ChemDraw .cdxml**, with every structure, label, condition (with sub/superscripts) and arrow;
+  - **CDXML (.cdxml)**, with every structure, label, condition (with sub/superscripts) and arrow;
   - **SVG**, **PNG**, or **Copy as PNG**, a clean black-on-white figure for slides and SI;
   - the structure list as name ⇥ SMILES.
 
-### Note → ChemDraw
-- **Export all structures in this note to ChemDraw (CDXML)**: a command, and an item in the file menu. It collects smiles/mol/chemedit blocks, ELN reaction schemes and embedded structure files into one captioned grid. Each structure is captioned with its block's `name:`, the ELN code and title, or the nearest heading.
+### Note → CDXML
+- **Export all structures in this note to CDXML**: a command, and an item in the file menu. It collects smiles/mol/chemedit blocks, ELN reaction schemes and embedded structure files into one captioned grid. Each structure is captioned with its block's `name:`, the ELN code and title, or the nearest heading.
 
 ## What's new in 1.5.2
 - **Fixed:** the structure editor's toolbar icons were blank in 1.5.1. The icon SVGs had no namespace, so the new safe parser created the wrong element type. The parser now adds the namespace.
@@ -435,7 +463,7 @@ How each item is drawn:
 - **Cleaner SMILES**: canonical and aromatic (`CC(=O)Oc1ccccc1C(=O)O`, `c1cc[nH]c1`). The same molecule always gives the same string, whatever the drawing order. Every aromatic output is re-parsed and checked against the original composition. Kekulé output is still available (Export → Copy SMILES (Kekulé)).
 - **Better layout**: substituents are flipped automatically to remove overlaps and crossings (fixes ortho-disubstituted benzenes like aspirin).
 - **Abbreviations**: *Abbreviate groups* turns OAc, CO₂Me, CO₂Et, Boc, NHBoc, Cbz, Fmoc, Ts/OTs, Ms, Tf, TMS/TBS/TIPS/OTBS, NO₂, CF₃, OCF₃, tBu, Bz, Piv, Bpin, OBn, PMB, MOM, THP, N₃ and more into labels. Matching is exact (by canonical SMILES); stereo and formula are preserved, and *Expand* restores the atoms. There's also an optional setting to show notes abbreviated.
-- **More file formats**: SDF (multi-record, with data fields; `.sdf` opens as a searchable gallery), RXN, ChemDraw **CDXML** (read and write), Ketcher **KET** (read and write, for files from ChemEdit 1.x), multi-line `.smi`. Images: copy as PNG (paste straight into Word/PowerPoint), SVG, and save as any format into your vault.
+- **More file formats**: SDF (multi-record, with data fields; `.sdf` opens as a searchable gallery), RXN, **CDXML** (read and write), Ketcher **KET** (read and write, for files from ChemEdit 1.x), multi-line `.smi`. Images: copy as PNG (paste straight into Word/PowerPoint), SVG, and save as any format into your vault.
 - **Analysis panel** (Σ button): formula, MW, exact mass, m/z for ions, HRMS adducts ([M+H]⁺, [M+Na]⁺, [M+K]⁺, [M+NH₄]⁺, [M−H]⁻, [M+HCOO]⁻, [2M+H]⁺), elemental analysis %, DBE, stereocentres (defined/total), H-bond donors/acceptors, rotatable bonds. Works for the whole drawing or the selection, and copies as text in journal style ("Anal. calcd for C₉H₈O₄: C, 60.00; H, 4.48.").
 - **Templates palette**: 22 ring systems and motifs with live thumbnails (naphthalene, indole, purine, piperazine, morpholine, steroid, β-D-glucose…). Click to place, or click an atom to attach.
 - **Mobile**: touch drawing, two-finger pinch/pan, long-press context menus, larger touch targets, and a compact layout on phones (the analysis panel becomes a bottom sheet).
@@ -507,9 +535,9 @@ The block shows:
 **Also on the top bar:** undo/redo, clean-up (re-layout that keeps stereo), flip H/V, a ⋯ menu (abbreviate, expand, rotate 90°/180°, clear), zoom/fit, the import box (SMILES or a name), open file, export (copy/save in all formats, PNG), Σ analysis, and help.
 **Status bar:** live formula, MW, exact mass and SMILES (click to copy). For reactions it shows the product.
 
-Drawing behaves like ChemDraw. Click empty space for a new bond; click an atom to grow in the best free direction; drag for a direction (15° snap) or onto an atom to connect. Clicking a bond cycles its order or flips a wedge. Rings fuse on bonds (on the emptier side), go spiro on atoms, and show a ghost preview on hover. Benzene rings respect existing double bonds. Dropping an atom on another merges them. Over-valent atoms are flagged red.
+Drawing works the familiar way. Click empty space for a new bond; click an atom to grow in the best free direction; drag for a direction (15° snap) or onto an atom to connect. Clicking a bond cycles its order or flips a wedge. Rings fuse on bonds (on the emptier side), go spiro on atoms, and show a ghost preview on hover. Benzene rings respect existing double bonds. Dropping an atom on another merges them. Over-valent atoms are flagged red.
 
-### Keyboard (ChemDraw-style "hover + key")
+### Keyboard ("hover + key")
 
 | Hover an **atom** | Hover a **bond** | Nothing hovered (tools) |
 |---|---|---|
@@ -529,7 +557,7 @@ Global: `Ctrl/Cmd+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`, `Ctrl+A`, `Ctrl+C/X/V` (SMILES or
 - **Stereo**: tetrahedral `@`/`@@` and E/Z `/` `\`, both read and written. Layout places wedges to reproduce the input chirality and reflects substituents to honour E/Z. Drawn wedges become `@`/`@@`. Non-stereogenic centres (two identical groups) are skipped. Clean-up keeps stereo. Round trips are stable (cholesterol, penicillin, dienes are tested).
 - **Molfile**: V2000 read/write (charges, isotopes, radicals, wedges, alias labels); V3000 read.
 - **Layout**: SSSR ring perception; fused, spiro and bridged ring systems as regular polygons/arcs; zigzag chains; linear sp centres; reaction schemes (reactants + arrow + products, agents above the arrow).
-- **Rendering**: SVG in ChemDraw *ACS Document 1996* proportions. Double bonds sit inside rings, labels clip bonds, H placement is smart (HO–, H₂N–, N–H above in indole, H₂O), and there are charges, wedges, hashes, wavy bonds, arrows and auto-subscripted captions (H₂SO₄). Ink is `currentColor`, so it follows light and dark themes; SVG files can use black.
+- **Rendering**: SVG in *ACS Document 1996* proportions. Double bonds sit inside rings, labels clip bonds, H placement is smart (HO–, H₂N–, N–H above in indole, H₂O), and there are charges, wedges, hashes, wavy bonds, arrows and auto-subscripted captions (H₂SO₄). Ink is `currentColor`, so it follows light and dark themes; SVG files can use black.
 - **Properties**: Hill formula, average MW, monoisotopic exact mass (isotope-aware), per-fragment or products-only.
 - **Substructure search**: aromaticity-aware backtracking matcher.
 
@@ -570,5 +598,5 @@ The plugin also exposes `openKetcherModal`, `renderMoleculeToPreview`, `headless
 
 - Cage and highly bridged polycycles (cubane, morphine) lay out with some distortion. Fused, spiro and simple bridged systems are fine. **Clean** or manual moves fix most cases.
 - Not yet: binary CDX, InChI/InChIKey, SMARTS/query atoms, brackets/polymers, 3D conformers (SMILES→3D), live-preview rendering of inline `$smiles=` (reading view only).
-- CDXML import covers atoms, bonds, stereo, charges, isotopes, nicknames, text, arrows and plus signs. Exotic ChemDraw objects (shapes, orbitals, tables) are skipped.
+- CDXML import covers atoms, bonds, stereo, charges, isotopes, nicknames, text, arrows and plus signs. Exotic CDXML objects (shapes, orbitals, tables) are skipped.
 - Canonical SMILES are consistent within ChemEdit but won't always match RDKit/PubChem character for character.

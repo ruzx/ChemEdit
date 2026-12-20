@@ -11,13 +11,13 @@ Draw chemical structures and keep a lab notebook — free, offline, for learning
 ChemEdit is a free tool for teaching and learning chemistry. Draw chemical structures, edit them again with a double-click, and practise keeping a proper lab notebook. All of it works offline and stays on your own device.
 
 DRAW STRUCTURES
-• Fast ChemDraw-style editor: bonds, rings, chains, charges, stereo wedges, arrows and text
+• Fast structure editor: bonds, rings, chains, charges, stereo wedges, arrows and text
 • Templates and common abbreviations (Ph, OMe, Boc, Ts, CO2Me …)
 • Live formula, molecular weight and exact mass
 • Name or SMILES to structure (online lookup, optional)
 
 KEEP YOUR FILES
-• Save structures as ordinary files: SVG (with the editable drawing inside), Molfile, SDF, RXN, ChemDraw CDXML, Ketcher KET and SMILES
+• Save structures as ordinary files: SVG (with the editable drawing inside), Molfile, SDF, RXN, CDXML, Ketcher KET and SMILES
 • Thumbnail library with folders, import and substructure search
 • Copy structures as images straight into Word or PowerPoint
 • On Windows, open .mol, .sdf, .rxn, .cdxml and .smi files directly from Explorer

@@ -168,6 +168,8 @@ export class DesktopStore extends FolderStore {
     await this.core.invoke("fs_write", body, { headers: { root: encodeURIComponent(this.dirPath), rel: encodeURIComponent(path) } });
   }
   async remove(path: string) { await this.core.invoke("fs_remove", { root: this.dirPath, rel: path }); }
+  /** Open with the system's program for this file type (desktop app only). */
+  async openExternal(path: string) { await this.core.invoke("fs_open", { root: this.dirPath, rel: path }); }
   async mkdir(path: string) { await this.core.invoke("fs_mkdir", { root: this.dirPath, rel: path }); }
   async stat(path: string): Promise<Entry | null> {
     const r = await this.core.invoke<{ name: string; dir: boolean; mtime: number; size: number } | null>("fs_stat", { root: this.dirPath, rel: path });

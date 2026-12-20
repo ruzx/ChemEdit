@@ -1,4 +1,8 @@
-import { App, PluginSettingTab, Setting } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting } from "obsidian";
+import { JOURNAL_STYLES, setJournalStyle } from "../chem/journals";
+import { moveExperimentsToFolders } from "./eln";
+import { fileInbox } from "./attachments";
+import { openFeedback } from "./feedback";
 import type ChemEditPlugin from "./main";
 
 export type BlockFormat = "smiles" | "mol" | "chemedit" | "svg";
@@ -18,11 +22,24 @@ export interface ChemEditSettings {
   enableCanvasBridge: boolean;
   enableExcalidrawBridge: boolean;
   enableFileView: boolean;
+  /** drawing style for structures without their own ChemDraw style (ChemDraw style sheets) */
+  journalStyle: string;
+  /** structure files opened in a tab: "auto" saves every edit, "notChemDraw" asks for .cdxml/.cdx, "manual" asks for all */
+  fileSave: "auto" | "notChemDraw" | "manual";
+  /** settings migration marker: 2 = ChemDraw files no longer autosave by default */
+  fileSaveRev?: number;
   abbreviateInNotes: boolean;
   elnFolder: string;
   elnPrefix: string;
   elnSections: string;
   elnMediaFolder: string;
+  /** new experiments as folder notes ELN/EXP-001/EXP-001.md; their photos and files go into that folder */
+  elnFolderNotes: boolean;
+  /** files whose name holds an experiment code are moved from here into that experiment */
+  elnInboxFolder: string;
+  elnInboxAuto: boolean;
+  /** Overview: "What ChemEdit can do" expanded? */
+  labFeaturesOpen?: boolean;
   photoMaxPx: number;
   elnTemplate: "classic" | "electro" | "legacy";
   userName: string;
@@ -50,11 +67,17 @@ export const DEFAULT_SETTINGS: ChemEditSettings = {
   enableCanvasBridge: true,
   enableExcalidrawBridge: true,
   enableFileView: true,
+  journalStyle: "acs1996",
+  fileSave: "notChemDraw",
+  fileSaveRev: 2,
   abbreviateInNotes: false,
   elnFolder: "ELN",
   elnPrefix: "EXP",
   elnSections: "1H NMR, 13C NMR, HRMS, IR",
   elnMediaFolder: "Assets/ELN",
+  elnFolderNotes: false,
+  elnInboxFolder: "ELN/Inbox",
+  elnInboxAuto: true,
   photoMaxPx: 1600,
   elnTemplate: "classic",
   userName: "",
@@ -76,7 +99,12 @@ export class ChemEditSettingTab extends PluginSettingTab {
 
     new Setting(el).setName("Insert new structures as").setDesc("SMILES is portable and readable; 'ChemEdit drawing' keeps your exact layout, arrows and text; SVG saves an image file with editable data inside.")
       .addDropdown((d) => d.addOptions({ smiles: "SMILES code block", chemedit: "ChemEdit drawing block (exact layout)", mol: "Molfile code block", svg: "SVG image file" }).setValue(s.newBlockFormat).onChange(async (v) => { s.newBlockFormat = v as BlockFormat; await save(); }));
-    new Setting(el).setName("Bond length (px)").setDesc("Drawing scale in notes (ACS 1996 proportions).")
+    new Setting(el).setName("Drawing style").setDesc("Line widths, wedges, hash and double-bond spacing as in ChemDraw's journal style sheets. Used in notes, exports and CDXML for structures that do not come from a ChemDraw file; ChemDraw files keep their own style.")
+      .addDropdown((d) => {
+        for (const [id, j] of Object.entries(JOURNAL_STYLES)) d.addOption(id, j.label);
+        d.setValue(s.journalStyle ?? "acs1996").onChange(async (v) => { s.journalStyle = v; setJournalStyle(v); await save(); });
+      });
+    new Setting(el).setName("Bond length (px)").setDesc("Drawing scale in notes (proportions follow the drawing style).")
       .addSlider((sl) => sl.setLimits(12, 40, 1).setValue(s.bondLength).onChange(async (v) => { s.bondLength = v; await save(); }));
     new Setting(el).setName("Colour heteroatoms").addToggle((t) => t.setValue(s.colorAtoms).onChange(async (v) => { s.colorAtoms = v; await save(); }));
     new Setting(el).setName("Abbreviate common groups in notes").setDesc("Display OAc, CO₂Me, Boc, TBS, NO₂, CF₃… as labels (the stored structure is unchanged).")
@@ -100,7 +128,21 @@ export class ChemEditSettingTab extends PluginSettingTab {
     new Setting(el).setName("Experiments folder").addText((t) => t.setValue(s.elnFolder).onChange(async (v) => { s.elnFolder = v.replace(/\/$/, ""); await save(); }));
     new Setting(el).setName("Experiment code prefix").setDesc("New experiments are numbered EXP-001, EXP-002…").addText((t) => t.setValue(s.elnPrefix).onChange(async (v) => { s.elnPrefix = v || "EXP"; await save(); }));
     new Setting(el).setName("Characterization sections").setDesc("Used when the product has no structure yet.").addText((t) => t.setValue(s.elnSections).onChange(async (v) => { s.elnSections = v; await save(); }));
-    new Setting(el).setName("Photo & TLC folder").setDesc("Where lab-book photos and annotated TLC images are saved.").addText((t) => t.setValue(s.elnMediaFolder).onChange(async (v) => { s.elnMediaFolder = v.replace(/\/$/, ""); await save(); }));
+    new Setting(el).setName("One folder per experiment").setDesc("New experiments become EXP-001/EXP-001.md, a folder note as in the Folder Notes plugin. Their photos, TLC images, spectra and attachments are kept in that folder.")
+      .addToggle((t) => t.setValue(!!s.elnFolderNotes).onChange(async (v) => { s.elnFolderNotes = v; await save(); }))
+      .addButton((b) => b.setButtonText("Move existing…").setTooltip("Move every single-note experiment into its own folder, with the files only it uses").onClick(async () => {
+        if (!window.confirm("Move every experiment note into its own folder (EXP-001.md → EXP-001/EXP-001.md)? Photos and files used only by that note move with it. Obsidian updates all links.")) return;
+        b.setDisabled(true);
+        try { const r = await moveExperimentsToFolders(this.app, s.elnFolder); new Notice(`Moved ${r.moved} experiments and ${r.files} files` + (r.skipped ? `; ${r.skipped} skipped (folder already there)` : "")); }
+        catch (e) { new Notice("Could not move: " + (e instanceof Error ? e.message : String(e))); }
+        b.setDisabled(false);
+      }));
+    new Setting(el).setName("Inbox folder").setDesc("Drop photos, spectra (JCAMP-DX), Excel files … here (or point your NMR/HPLC export or phone upload here). A file whose name holds an experiment code, e.g. EXP-012_1H.jdx or IMG EXP-012.jpg, is moved into that experiment and shown in its note. Notes and files without a code stay.")
+      .addText((t) => t.setValue(s.elnInboxFolder).onChange(async (v) => { s.elnInboxFolder = v.replace(/^\/|\/$/g, ""); await save(); }))
+      .addButton((b) => b.setButtonText("File now").onClick(() => { void fileInbox(this.plugin, false); }));
+    new Setting(el).setName("File the inbox automatically").setDesc("As soon as a file appears in the inbox folder.")
+      .addToggle((t) => t.setValue(!!s.elnInboxAuto).onChange(async (v) => { s.elnInboxAuto = v; await save(); }));
+    new Setting(el).setName("Photo & TLC folder").setDesc("Where lab-book photos and annotated TLC images are saved (unless the experiment has its own folder).").addText((t) => t.setValue(s.elnMediaFolder).onChange(async (v) => { s.elnMediaFolder = v.replace(/\/$/, ""); await save(); }));
     new Setting(el).setName("Photo size (px)").setDesc("Photos are downscaled to this longest side (JPEG) to keep the vault small.").addText((t) => t.setValue(String(s.photoMaxPx)).onChange(async (v) => { s.photoMaxPx = parseInt(v) || 1600; await save(); }));
     new Setting(el).setName("New experiment template").setDesc("MBook lab-book layout (General Remarks → Conclusion), its electrochemistry variant, or the 1.x layout.")
       .addDropdown((d) => d.addOptions({ classic: "Lab book (MBook)", electro: "Lab book — electrochemistry", legacy: "Simple (1.x)" }).setValue(s.elnTemplate).onChange(async (v) => { s.elnTemplate = v === "electro" || v === "legacy" ? v : "classic"; await save(); }));
@@ -118,9 +160,14 @@ export class ChemEditSettingTab extends PluginSettingTab {
     for (const [id, label, def] of [["compounds", "Compounds folder", "Library"], ["inventory", "Inventory folder", "Inventory"], ["orders", "Orders folder", "Orders"], ["equipment", "Equipment folder", "Equipment"], ["protocols", "Protocols folder", "Protocols"], ["analytics", "Characterisation folder", "Characterization"]] as const)
       new Setting(el).setName(label).setDesc("Notes here (or with the matching tag) appear in the Lab workspace.").addText((t) => t.setPlaceholder(def).setValue(s.labFolders[id] ?? "").onChange(async (v) => { if (v.trim()) s.labFolders[id] = v.trim().replace(/\/$/, ""); else delete s.labFolders[id]; await save(); }));
     new Setting(el).setName("Tracked analyses").setDesc("Front-matter keys shown as columns on the Analytics page.").addText((t) => t.setValue(s.charMetrics).onChange(async (v) => { s.charMetrics = v; await save(); }));
+    new Setting(el).setName("Feedback").setHeading();
+    new Setting(el).setName("Report a problem or suggestion").setDesc("Prepare a GitHub issue (or copy the text) with optional system info.")
+      .addButton((b) => b.setButtonText("Report…").onClick(() => openFeedback(this.plugin)));
     new Setting(el).setName("Integrations (restart Obsidian to apply)").setHeading();
     new Setting(el).setName("Canvas toolbar").addToggle((t) => t.setValue(s.enableCanvasBridge).onChange(async (v) => { s.enableCanvasBridge = v; await save(); }));
     new Setting(el).setName("Excalidraw toolbar").addToggle((t) => t.setValue(s.enableExcalidrawBridge).onChange(async (v) => { s.enableExcalidrawBridge = v; await save(); }));
     new Setting(el).setName("Open .mol / .chemedit files in the editor").addToggle((t) => t.setValue(s.enableFileView).onChange(async (v) => { s.enableFileView = v; await save(); }));
+    new Setting(el).setName("Saving structure files").setDesc("When a .cdxml, .mol, .chemedit… file is open in a tab. Without autosave, edits are kept until you press Ctrl/⌘+S or the save button; the tab shows ● while there are unsaved changes.")
+      .addDropdown((d) => d.addOptions({ auto: "Save every change automatically", notChemDraw: "Automatically, except ChemDraw files (.cdxml, .cdx): save those with Ctrl/⌘+S", manual: "Only when I save (Ctrl/⌘+S)" }).setValue(s.fileSave ?? "notChemDraw").onChange(async (v) => { s.fileSave = v as ChemEditSettings["fileSave"]; await save(); }));
   }
 }

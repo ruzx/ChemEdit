@@ -6,6 +6,7 @@ import { parseAny, docToSmiles, docToMolfile, docToNative, computeProperties, fo
 import { EditorResult } from "./modal";
 import { setSvg, setRich } from "../render/dom";
 import { errMsg } from "../chem/util";
+import { parseEmbedSize } from "../attach/inbox";
 
 export type BlockLang = "smiles" | "mol" | "chemedit" | "cdxml" | "ket";
 /** Code-block languages rendered as structures. ```cdxml (ChemDraw) and ```ket (Ketcher) keep their format when edited. */
@@ -214,6 +215,11 @@ export class ChemFileEmbed extends Component {
     const data = await this.plugin.app.vault.read(this.file);
     this.containerEl.empty();
     this.containerEl.addClass("chemedit-embed");
+    // ![[file.cdxml|400x300]]: Obsidian puts the size on the embed element (width/height or the alt text)
+    const host = this.containerEl.closest<HTMLElement>(".internal-embed") ?? this.containerEl;
+    const sz = { ...parseEmbedSize(host.getAttribute("alt")), ...(host.getAttribute("width") ? { width: parseInt(host.getAttribute("width")!, 10) } : {}), ...(host.getAttribute("height") ? { height: parseInt(host.getAttribute("height")!, 10) } : {}) };
+    if (sz.width) { this.containerEl.style.width = sz.width + "px"; this.containerEl.style.maxWidth = "100%"; }
+    if (sz.height) { this.containerEl.style.maxHeight = sz.height + "px"; this.containerEl.addClass("has-size"); }
     let doc: ChemDoc;
     try { doc = parseAny(data, formatForExtension(this.file.extension)); }
     catch (e) { this.containerEl.createDiv({ cls: "chemedit-error", text: `⚠ ${this.file.name}: ${errMsg(e)}` }); return; }

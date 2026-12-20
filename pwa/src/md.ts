@@ -1,4 +1,5 @@
 // A small Markdown renderer for ELN notes: headings, paragraphs, lists, tables, bold/italic/code, links,
+import { parseEmbedSize } from "../../src/attach/inbox";
 // images (![](x) and Obsidian ![[x]]), ```smiles blocks and the plugin's <span class="ce-exp"> highlights.
 import { esc, structSvg } from "./ui";
 
@@ -7,9 +8,15 @@ export type ImgResolver = (name: string) => string | null; // returns an object 
 function inline(s: string, img: ImgResolver): string {
   let t = esc(s);
   t = t.replace(/&lt;span class=&quot;ce-exp&quot;&gt;([\s\S]*?)&lt;\/span&gt;/g, '<span class="ce-exp">$1</span>');
-  t = t.replace(/!\[\[([^\]|]+)(?:\|(\d+))?\]\]/g, (_, n, w) => { const u = img(n.trim()); return u ? `<img src="${u}" alt="${n}"${w ? ` style="width:${w}px"` : ""}>` : `<span class="md-missing">🖼 ${n}</span>`; });
+  t = t.replace(/!\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_, n, sfx) => {
+    const sz = parseEmbedSize(sfx);
+    if (/\.(jdx|dx|jcamp|xlsx|xlsm|csv|tsv|pdf)$/i.test(n.trim())) return `<span class="md-attach" data-src="file: ${n.trim()}${sz.width ? `\nwidth: ${sz.width}` : ""}${sz.height ? `\nheight: ${sz.height}` : ""}"></span>`;
+    const u = img(n.trim());
+    const style = [sz.width ? `width:${sz.width}px` : "", sz.height ? `max-height:${sz.height}px;object-fit:contain` : ""].filter(Boolean).join(";");
+    return u ? `<img src="${u}" alt="${n}" data-name="${n.trim()}" title="Click to annotate a copy"${style ? ` style="${style}"` : ""}>` : `<span class="md-missing">🖼 ${n}</span>`;
+  });
   t = t.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (_, alt, src) => { const u = /^(https?:|data:|blob:)/.test(src) ? src : img(decodeURIComponent(src)); return u ? `<img src="${u}" alt="${alt}">` : `<span class="md-missing">🖼 ${alt || src}</span>`; });
-  t = t.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, n, l) => `<span class="md-wikilink">${l ?? n}</span>`);
+  t = t.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, n, l) => /\.[a-z0-9]{1,5}$/i.test(n.trim()) && !/\.md$/i.test(n.trim()) ? `<a class="md-wikilink md-file" data-file="${n.trim()}" href="#">📎 ${l ?? n}</a>` : `<span class="md-wikilink">${l ?? n}</span>`);
   t = t.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
   t = t.replace(/`([^`]+)`/g, "<code>$1</code>");
   t = t.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
@@ -25,12 +32,13 @@ export function renderMarkdown(src: string, img: ImgResolver): string {
   let i = 0;
   while (i < lines.length) {
     const l = lines[i];
-    const fence = /^(`{3,}|~{3,})\s*(\w*)/.exec(l);
+    const fence = /^(`{3,}|~{3,})\s*([\w-]*)/.exec(l);
     if (fence) {
       const lang = fence[2].toLowerCase(); const body: string[] = []; i++;
       while (i < lines.length && !lines[i].startsWith(fence[1])) body.push(lines[i++]);
       i++;
-      if (["smiles", "mol", "molfile", "chemedit"].includes(lang)) out.push(`<div class="md-struct">${structSvg(body.join("\n"), { maxHeight: 200 }) || esc(body.join("\n"))}</div>`);
+      if (lang === "chem-attach") out.push(`<div class="md-attach" data-src="${esc(body.join("\n"))}"></div>`);
+      else if (["smiles", "mol", "molfile", "chemedit"].includes(lang)) out.push(`<div class="md-struct">${structSvg(body.join("\n"), { maxHeight: 200 }) || esc(body.join("\n"))}</div>`);
       else out.push(`<pre><code>${esc(body.join("\n"))}</code></pre>`);
       continue;
     }

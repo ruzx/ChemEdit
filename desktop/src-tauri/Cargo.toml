@@ -1,6 +1,6 @@
 [package]
 name = "chemedit"
-version = "1.11.0"
+version = "1.12.0"
 description = "ChemEdit — chemical structure editor (CDXML, CDX, Molfile, SDF, RXN, KET)"
 authors = ["Ruzal Sitdikov"]
 license = "MIT"

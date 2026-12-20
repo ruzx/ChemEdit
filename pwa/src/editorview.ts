@@ -21,10 +21,13 @@ export interface OpenEditorOpts {
   stayOpen?: boolean;
 }
 
-let active: { close: (force?: boolean) => Promise<boolean> } | null = null;
-export const editorOpen = () => !!active;
+// the open editor, shared by every script of the page (app.js and the on-demand labs.js)
+type Active = { close: (force?: boolean) => Promise<boolean> } | null;
+const shared = globalThis as unknown as { __chemeditEditor?: { active: Active } };
+const slot = (shared.__chemeditEditor ??= { active: null });
+export const editorOpen = () => !!slot.active;
 /** Close the open editor (asks about unsaved changes). True if nothing is open any more. */
-export const closeEditor = async (): Promise<boolean> => (active ? active.close() : true);
+export const closeEditor = async (): Promise<boolean> => (slot.active ? slot.active.close() : true);
 
 export function openEditor(initial: ChemDoc | string | null, opts: OpenEditorOpts = {}): Promise<boolean> {
   return new Promise((resolveOpen) => {
@@ -108,7 +111,7 @@ export function openEditor(initial: ChemDoc | string | null, opts: OpenEditorOpt
       editor.destroy();
       back.remove();
       document.body.classList.remove("ed-open");
-      active = null;
+      slot.active = null;
       resolveOpen(true);
       return true;
     }
@@ -130,6 +133,6 @@ export function openEditor(initial: ChemDoc | string | null, opts: OpenEditorOpt
       const svg = editor.getSVG({ color: "#000000", background: null });
       download((nameInp?.value || "structure") + ".png", await svgToPngBlob(svg, 4, "#ffffff"));
     };
-    active = { close };
+    slot.active = { close };
   });
 }

@@ -3,7 +3,7 @@
 const VERSION = "__VERSION__";
 const PREFIX = "chemedit-app-";
 const CACHE = PREFIX + VERSION;
-const SHELL = ["./", "index.html", "app.js", "spectra.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png"];
+const SHELL = ["./", "index.html", "app.js", "spectra.js", "labs.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

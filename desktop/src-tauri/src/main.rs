@@ -152,6 +152,22 @@ async fn fs_stat(root: String, rel: String) -> Result<Option<FsEntry>, String> {
     Ok(std::fs::metadata(&p).ok().map(|md| entry_of(String::new(), &md)))
 }
 
+/// Open a file of the library with the program the system uses for it (Excel for .xlsx, a PDF reader, …).
+#[tauri::command]
+async fn fs_open(root: String, rel: String) -> Result<(), String> {
+    let p = inside(&root, &rel)?;
+    if !p.is_file() {
+        return Err(format!("{rel}: not found"));
+    }
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("explorer").arg(&p).spawn();
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(&p).spawn();
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(&p).spawn();
+    r.map(|_| ()).map_err(|e| format!("{rel}: {e}"))
+}
+
 #[tauri::command]
 async fn pick_folder(app: AppHandle, title: Option<String>) -> Option<String> {
     app.dialog()
@@ -289,6 +305,7 @@ fn main() {
             fs_remove,
             fs_mkdir,
             fs_stat,
+            fs_open,
             pick_folder,
             pick_open,
             pick_save,

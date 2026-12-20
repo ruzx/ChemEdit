@@ -1,6 +1,6 @@
 # Builds ChemEdit for Windows, macOS and Linux (plus the Obsidian plugin files).
 #   Actions → "Build ChemEdit" → Run workflow  → download the files from the finished run (Artifacts)
-#   Push a tag like v1.11.0                    → also makes ONE draft release with all files.
+#   Push a tag like v1.12.0                    → also makes ONE draft release with all files.
 #                                                Publish it on the Releases page; Zenodo then archives it and gives a DOI.
 name: Build ChemEdit
 

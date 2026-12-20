@@ -134,10 +134,18 @@ export interface AppSettings {
   elnSubfolders: boolean;
   /** ELN: read every .md note, not only files named like PREFIX-001 (slower) */
   elnAllNotes: boolean;
+  /** ELN: new experiments get their own folder ELN/EXP-001/EXP-001.md (a "folder note"); photos and files go in it */
+  elnFolderNotes: boolean;
+  /** saved filter combinations of the experiment list */
+  savedViews?: import("../../src/chem/views").SavedView[];
+  /** ELN: files dropped here whose name holds an experiment code (EXP-450_1H.jdx) are moved to that experiment */
+  inboxFolder: string;
+  /** ELN: file the inbox by itself when the dashboard opens */
+  inboxAuto: boolean;
 }
 const DEFAULTS: AppSettings = {
   colorAtoms: true, defaultFormat: "svg", elnFolder: "ELN", codePrefix: "EXP", userName: "",
-  nameLookup: true, theme: "auto", showAllFiles: false, elnSubfolders: false, elnAllNotes: false,
+  nameLookup: true, theme: "auto", showAllFiles: false, elnSubfolders: false, elnAllNotes: false, elnFolderNotes: false, inboxFolder: "ELN/Inbox", inboxAuto: true,
 };
 let cached: AppSettings | null = null;
 export function settings(): AppSettings {

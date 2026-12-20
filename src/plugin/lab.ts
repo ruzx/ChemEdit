@@ -2,9 +2,14 @@
 // Overview · Experiments · Compounds · Inventory · Orders · Equipment · Protocols · Analytics · Gallery · Calculators.
 // Records are ordinary Markdown notes with YAML front matter (folder or tag), so everything stays in the vault.
 
+import { SavedView, rowPasses, yieldColor, newViewId } from "../chem/views";
 import { App, Component, FuzzySuggestModal, ItemView, Menu, Modal, Notice, Setting, TFile, WorkspaceLeaf, ViewStateResult, debounce, setIcon, stringifyYaml, normalizePath, MarkdownView } from "obsidian";
 import type ChemEditPlugin from "./main";
-import { parseElnYaml } from "./eln";
+import { parseElnYaml, updateElnInFile, STATUSES, PromptModal } from "./eln";
+import { searchVault, VaultHit } from "./vaultsearch";
+import { openFeedback, logError } from "./feedback";
+import { nmrBlock } from "./nmrview";
+import { SYNTH_PLAN_EXAMPLE } from "./synthplan";
 import { calculateEln, ElnData, ElnCalc, fmtMass } from "../chem/eln";
 import { parseAny, docToSmiles, formatForExtension } from "../chem/index";
 import { computeProperties, substructureMatch } from "../chem/props";
@@ -18,7 +23,7 @@ import { isoDate, longDate, inYears } from "./dates";
 import type { Format } from "../chem/index";
 
 export const LAB_VIEW = "chemedit-lab";
-export type PageId = "overview" | "experiments" | "synthesis" | "compounds" | "inventory" | "orders" | "equipment" | "protocols" | "analytics" | "gallery" | "calculators";
+export type PageId = "overview" | "experiments" | "board" | "synthesis" | "compounds" | "inventory" | "orders" | "equipment" | "protocols" | "analytics" | "gallery" | "calculators";
 
 interface MField { k: string; l: string; t?: "text" | "num" | "date" | "select" | "smiles"; opts?: string[]; col?: boolean; ph?: string }
 /** Front matter of a record note. */
@@ -107,6 +112,7 @@ const MOD = new Map(MODULES.map((m) => [m.id, m]));
 const NAV: Array<{ id: PageId; l: string; icon: string; sep?: string }> = [
   { id: "overview", l: "Overview", icon: "layout-dashboard" },
   { id: "experiments", l: "Experiments", icon: "flask-conical", sep: "Notebook" },
+  { id: "board", l: "Status board", icon: "kanban" },
   { id: "synthesis", l: "Synthesis map", icon: "git-fork" },
   { id: "compounds", l: "Compounds", icon: "hexagon" },
   { id: "analytics", l: "Analytics", icon: "bar-chart-3" },
@@ -121,7 +127,7 @@ const NAV: Array<{ id: PageId; l: string; icon: string; sep?: string }> = [
 interface ExpRow { f: TFile; d: ElnData; calc: ElnCalc; text: string }
 
 /** Options for an embedded Lab page (code blocks such as ```chem-db``` / ```chem-gallery``` / ```eln-gallery```). */
-export interface LabEmbedOpts { page: PageId; folder?: string; mode?: "cards" | "table"; filter?: string; query?: string; limit?: number; title?: string }
+export interface LabEmbedOpts { page: PageId; folder?: string; mode?: "cards" | "table"; filter?: string; query?: string; limit?: number; title?: string; savedView?: SavedView }
 
 /** ChemEdit Lab as a full workspace view (sidebar + pages). */
 export class LabView extends ItemView {
@@ -150,12 +156,22 @@ export class LabCore extends Component {
   private subQuery: ChemDoc | null = null;
   private expCache: ExpRow[] | null = null;
   private lastMd: MarkdownView | null = null;
+  private vs: { q: string; hits: VaultHit[] | null; busy: boolean } = { q: "", hits: null, busy: false };
+  private findInput: HTMLInputElement | null = null;
   focus: string | undefined;
+  /** project the synthesis map opens on (from a project card) */
+  mapProject = "";
+  /** project shown on the status board ("" = all) */
+  private boardProject = "";
+  /** experiment list: project, minimum yield and colouring (set by the controls or a saved view) */
+  private expProject = "";
+  private minYield: number | undefined;
+  private colorBy: "yield" | undefined;
 
   constructor(public plugin: ChemEditPlugin, public embed: LabEmbedOpts | null = null) {
     super();
     this.app = plugin.app;
-    if (embed) { this.page = embed.page; this.mode = embed.mode ?? (MOD.get(embed.page)?.structure || embed.page === "experiments" ? "cards" : "table"); this.filter = embed.filter ?? ""; this.q = (embed.query ?? "").toLowerCase(); }
+    if (embed) { this.page = embed.page; this.mode = embed.mode ?? (MOD.get(embed.page)?.structure || embed.page === "experiments" ? "cards" : "table"); this.filter = embed.filter ?? ""; this.q = (embed.query ?? "").toLowerCase(); if (embed.savedView) this.applyView(embed.savedView, false); }
   }
   /** folder for a module: the embed's folder for its own page, otherwise the settings */
   folderOf(id: PageId | "gallery"): string {
@@ -183,7 +199,7 @@ export class LabCore extends Component {
   }
   onunload() { this.observer?.disconnect(); }
 
-  go(p: PageId, focus?: string) { this.focus = focus; this.page = p; this.q = ""; this.filter = ""; this.subQuery = null; this.mode = MOD.get(p)?.structure ? "cards" : "table"; this.drawNav(); void this.renderPage(); }
+  go(p: PageId, focus?: string) { this.focus = focus; this.page = p; this.q = ""; this.filter = ""; this.expProject = ""; this.minYield = undefined; this.colorBy = undefined; this.subQuery = null; this.mode = MOD.get(p)?.structure ? "cards" : "table"; this.drawNav(); void this.renderPage(); }
 
   private drawNav() {
     const n = this.nav;
@@ -204,6 +220,10 @@ export class LabCore extends Component {
     setIcon(s.createSpan({ cls: "ce-lab-navicon" }), "settings");
     s.createSpan({ cls: "ce-lab-navlabel", text: "Settings" });
     s.onclick = () => openSettings(this.app, this.plugin.manifest.id);
+    const fb = foot.createDiv({ cls: "ce-lab-navitem ce-lab-navsmall", attr: { role: "button", tabindex: "0" } });
+    setIcon(fb.createSpan({ cls: "ce-lab-navicon" }), "message-square-warning");
+    fb.createSpan({ cls: "ce-lab-navlabel", text: "Report a problem" });
+    fb.onclick = () => openFeedback(this.plugin);
   }
 
   // ---------------------------------------------------------------- data
@@ -255,7 +275,8 @@ export class LabCore extends Component {
     if (p === "overview") await this.pageOverview();
     else if (p === "experiments") await this.pageExperiments();
     else if (p === "gallery") await this.pageGallery();
-    else if (p === "synthesis") { this.main.addClass("is-full"); const m = new SynthesisMap(this.plugin, this.main.createDiv(), { focus: this.focus }); await m.load(); }
+    else if (p === "board") await this.pageBoard();
+    else if (p === "synthesis") { this.main.addClass("is-full"); const m = new SynthesisMap(this.plugin, this.main.createDiv(), { focus: this.focus, project: this.mapProject || undefined }); this.mapProject = ""; await m.load(); }
     else if (p === "calculators") this.pageCalculators();
     else if (p === "analytics") this.pageAnalytics();
     else this.pageModule(MOD.get(p)!);
@@ -371,7 +392,8 @@ export class LabCore extends Component {
     const exps = await this.experiments();
     const recs = Object.fromEntries(MODULES.map((m) => [m.id, this.records(m.id)])) as Record<string, Rec[]>;
     const month = t.slice(0, 7);
-    const yields = exps.map((e) => e.calc.products[0]?.yieldPct).filter((y): y is number => typeof y === "number" && isFinite(y));
+    // yields above ~100 % are data-entry errors (wrong mass or scale) and would distort the average
+    const yields = exps.map((e) => e.calc.products[0]?.yieldPct).filter((y): y is number => typeof y === "number" && isFinite(y) && y >= 0 && y <= 105);
     const kpi = this.main.createDiv({ cls: "ce-lab-kpis" });
     const tile = (icon: string, v: string | number, l: string, go?: PageId, tone = "") => {
       const k = kpi.createDiv({ cls: "ce-lab-kpi " + tone });
@@ -421,8 +443,9 @@ export class LabCore extends Component {
       this.badge(row, e.d.status ?? "Planned");
       row.onclick = () => this.openNote(e.f);
     }
+    this.overviewFind();
     // quick actions
-    const qa = this.main.createDiv({ cls: "ce-lab-panel" });
+    const qa = this.main.createDiv({ cls: "ce-lab-panel ce-lab-gap" });
     qa.createDiv({ cls: "ce-lab-panelh", text: "Quick actions" });
     const qr = qa.createDiv({ cls: "ce-lab-quick" });
     const q = (icon: string, l: string, run: () => void) => { const b = qr.createEl("button", { cls: "ce-lab-quickbtn" }); setIcon(b.createSpan(), icon); b.createSpan({ text: l }); b.onclick = run; };
@@ -431,8 +454,223 @@ export class LabCore extends Component {
     q("hexagon", "Add compound", () => this.newRecord("compounds"));
     q("package-plus", "Add inventory item", () => this.newRecord("inventory"));
     q("shopping-cart", "New order", () => this.newRecord("orders"));
+    q("kanban", "Status board", () => this.go("board"));
     q("git-fork", "Synthesis map", () => this.go("synthesis"));
     q("calculator", "Calculators", () => this.go("calculators"));
+    q("message-square-warning", "Report a problem", () => openFeedback(this.plugin));
+    this.overviewFeatures();
+  }
+  // ---- "Find in vault": substructure search over every structure in the vault
+  private overviewFind() {
+    const panel = this.main.createDiv({ cls: "ce-lab-panel ce-lab-find ce-lab-gap" });
+    const h = panel.createDiv({ cls: "ce-lab-panelh" });
+    h.createSpan({ text: "Find in vault — substructure search" });
+    panel.createDiv({ cls: "ce-lab-muted", text: "Paste a SMILES or draw a fragment: lists every note whose experiments, compounds, structure blocks or structure files contain it." });
+    const row = panel.createDiv({ cls: "ce-lab-findrow" });
+    const inp = row.createEl("input", { type: "text", cls: "ce-lab-findinp", value: this.vs.q, attr: { placeholder: "SMILES, e.g. c1ccc2ccccc2c1 (naphthalene)", "aria-label": "Substructure SMILES" } });
+    const go = row.createEl("button", { cls: "mod-cta", text: "Search" });
+    const draw = row.createEl("button", { text: "Draw…" });
+    setIcon(draw.createSpan({ cls: "ce-lab-btnicon" }), "pen-tool");
+    const out = panel.createDiv({ cls: "ce-lab-findout" });
+    this.findInput = inp;
+    const show = () => {
+      out.empty();
+      if (this.vs.busy) { out.createDiv({ cls: "ce-lab-muted", text: "Searching the vault…" }); return; }
+      const hits = this.vs.hits;
+      if (!hits) return;
+      if (!hits.length) { out.createDiv({ cls: "ce-lab-empty", text: "No structure in the vault contains this fragment." }); return; }
+      out.createDiv({ cls: "ce-lab-muted", text: `${hits.length} note${hits.length === 1 ? "" : "s"} contain this substructure` });
+      const list = out.createDiv({ cls: "ce-lab-findlist" });
+      for (const hit of hits.slice(0, 40)) {
+        const r = list.createDiv({ cls: "ce-lab-recent" });
+        const slot = this.structSlot(r, hit.data, 46);
+        slot.dataset.fmt = hit.fmt;
+        const tx = r.createDiv({ cls: "ce-lab-recentt" });
+        tx.createDiv({ cls: "ce-lab-strong ce-lab-ellipsis", text: hit.file.basename });
+        tx.createDiv({ cls: "ce-lab-muted ce-lab-ellipsis", text: `${hit.where} · ${hit.file.parent?.path && hit.file.parent.path !== "/" ? hit.file.parent.path : "vault root"}` });
+        r.onclick = () => this.openNote(hit.file);
+      }
+      if (hits.length > 40) out.createDiv({ cls: "ce-lab-muted", text: `…and ${hits.length - 40} more — narrow the fragment to see fewer.` });
+    };
+    const run = async (doc?: ChemDoc) => {
+      const q = inp.value.trim();
+      let qd = doc ?? null;
+      if (!qd) {
+        if (!q) { new Notice("Enter a SMILES or click Draw"); return; }
+        try { qd = parseAny(q); } catch { new Notice("Could not read this SMILES"); return; }
+      }
+      if (!qd.atoms.length) { new Notice("The query has no atoms"); return; }
+      this.vs = { q: inp.value.trim(), hits: null, busy: true };
+      show();
+      try { this.vs.hits = await searchVault(this.app, qd); } catch (e) { logError("vault search failed", e); this.vs.hits = []; new Notice("Search failed — see Report a problem"); }
+      this.vs.busy = false;
+      if (out.isConnected) show();
+    };
+    go.onclick = () => void run();
+    inp.onkeydown = (e) => { if (e.key === "Enter") void run(); };
+    draw.onclick = () => this.plugin.openEditor(inp.value.trim() || null, (res) => { inp.value = res.smiles; void run(res.doc); }, { title: "Draw substructure query", saveLabel: "Search" });
+    show();
+  }
+
+  // ---- "What ChemEdit can do": one tile per feature (collapsible)
+  private overviewFeatures() {
+    const open = this.plugin.settings.labFeaturesOpen !== false;
+    const det = this.main.createEl("details", { cls: "ce-lab-features" });
+    det.open = open;
+    const sum = det.createEl("summary", { text: "What ChemEdit can do" });
+    sum.createSpan({ cls: "ce-lab-muted", text: " — click a tile to open it or insert an example" });
+    det.ontoggle = () => { this.plugin.settings.labFeaturesOpen = det.open; void this.plugin.saveSettings(); };
+    const grid = det.createDiv({ cls: "ce-lab-featgrid" });
+    const tile = (icon: string, title: string, desc: string, run: () => void) => {
+      const t = grid.createDiv({ cls: "ce-lab-feat", attr: { role: "button", tabindex: "0" } });
+      setIcon(t.createDiv({ cls: "ce-lab-featicon" }), icon);
+      t.createDiv({ cls: "ce-lab-strong", text: title });
+      t.createDiv({ cls: "ce-lab-muted", text: desc });
+      t.onclick = run;
+      t.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); run(); } };
+    };
+    const blk = (title: string, desc: string, code: string, extra?: { l: string; run: () => void }) => () => new FeatureModal(this, title, desc, code, extra).open();
+    tile("flask-conical", "Experiments (ELN)", "Lab-book notes with reaction scheme, stoichiometry, yield and status.", () => this.go("experiments"));
+    tile("kanban", "Status board", "Drag experiments between Planned, Running, Work-up… columns; also as an eln-board block.", () => this.go("board"));
+    tile("git-fork", "Synthesis map", "Route map built automatically from your experiments.", () => this.go("synthesis"));
+    tile("network", "Synthesis plans", "Mind-map a route with [[links]], SMILES and labels in any note.", blk("Synthesis plan", "A synthesis-plan block draws a route as a mind map. Link experiment notes with [[ ]] and connect them with ->.", SYNTH_PLAN_EXAMPLE.replace("path: ELN", "path: " + this.plugin.settings.elnFolder)));
+    tile("hexagon", "Compounds", "Reference structures and your products, searchable by substructure.", () => this.go("compounds"));
+    tile("package", "Inventory, orders, equipment, protocols", "Stock and expiry, requests, instrument bookings, SOPs.", () => this.go("inventory"));
+    tile("bar-chart-3", "Analytics", "Characterisation status per compound — publication readiness.", () => this.go("analytics"));
+    tile("images", "Gallery", "Every structure in the vault at a glance.", () => this.go("gallery"));
+    tile("calculator", "Calculators", "Molarity, dilutions, HTE planner and more — insert into a note.", () => this.go("calculators"));
+    tile("activity", "NMR prediction", "Predicted 1H / 13C spectrum, peak table and ACS text from a structure.", blk("NMR prediction block", "A chem-nmr block predicts the 1H / 13C spectrum of a structure, with peak table and ACS-style text.", nmrBlock("CC(=O)Oc1ccccc1C(=O)O")));
+    tile("search", "Substructure search", "Find every note that contains a fragment (see Find in vault above).", () => { det.scrollIntoView?.({ block: "nearest" }); this.findInput?.scrollIntoView({ block: "center", behavior: "smooth" }); this.findInput?.focus(); });
+    tile("paperclip", "Attachments & inbox", "Spectra, photos and Excel files next to each experiment; drop files into the inbox folder.", blk("Attachments", "A chem-attach block shows a spectrum (JCAMP-DX), an Excel / CSV table or an image from the vault. Files dropped into the inbox folder are filed into the experiment named in their file name. Right-click an image to annotate a copy.", "```chem-attach\nfile: ELN/EXP-001/1H NMR.jdx\ncaption: 1H NMR, CDCl3\n```\n", { l: "File the inbox now", run: () => runCommand(this.app, `${this.plugin.manifest.id}:eln-file-inbox`) }));
+    tile("camera", "Photo to experiment", "Pick an experiment, take the photo, and it lands in the lab book.", () => runCommand(this.app, `${this.plugin.manifest.id}:eln-photo-to-experiment`));
+    tile("file-text", "Supporting information", "Draft the SI of a project from its experiments.", () => runCommand(this.app, `${this.plugin.manifest.id}:eln-supporting-info`));
+    tile("pen-tool", "Structure blocks", "Type SMILES in a smiles block, or draw — rendered in ACS style.", blk("Structure block", "Any ```smiles, ```mol or ```chemedit block renders as a structure; double-click it to edit. Inline: $smiles=CCO.", "```smiles\nCC(=O)Oc1ccccc1C(=O)O\n```\n", { l: "Draw a structure…", run: () => this.plugin.openEditor(null, (r) => void this.insertBlockText("```smiles\n" + r.smiles + "\n```\n", "Structure"), { title: "New structure", saveLabel: "Insert" }) }));
+  }
+
+
+
+  // ---------------------------------------------------------------- status board
+
+  /** Kanban of the experiments by status (drag a card to change it), project cards and a to-do list. */
+  private async pageBoard() {
+    this.head("Status board", "Drag a card to another column, or click its status, to change it", { l: "New experiment", run: () => this.plugin.newExperiment() });
+    const all = await this.experiments();
+    const proj = (e: ExpRow) => str(e.d.project).trim();
+    const projects = [...new Set(all.map(proj).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    if (this.boardProject && !projects.includes(this.boardProject)) this.boardProject = "";
+    const tb = this.main.createDiv({ cls: "ce-lab-toolbar" });
+    const chips = tb.createDiv({ cls: "ce-lab-chips" });
+    const right = tb.createDiv({ cls: "ce-lab-tbright" });
+    const search = right.createEl("input", { type: "search", cls: "ce-lab-search", value: this.q, attr: { placeholder: "Filter by code, title, reagent…" } });
+    const boardEl = this.main.createDiv({ cls: "ce-board" });
+    const projEl = this.main.createDiv();
+    const yieldOf = (e: ExpRow) => { const y = e.calc.products[0]?.yieldPct; return typeof y === "number" && isFinite(y) ? y : null; };
+    const st = (e: ExpRow) => e.d.status ?? "Planned";
+    const setStatus = async (e: ExpRow, s: string) => {
+      if (st(e) === s) return;
+      await updateElnInFile(this.app, e.f, (d) => { d.status = s; });
+      e.d.status = s;
+      draw();
+    };
+    const statusMenu = (e: ExpRow, ev: MouseEvent) => {
+      const m = new Menu();
+      for (const s of STATUSES) m.addItem((i) => i.setTitle(s).setChecked(st(e) === s).onClick(() => { void setStatus(e, s); }));
+      m.showAtMouseEvent(ev);
+    };
+    const draw = () => {
+      for (const p of ["", ...projects]) {
+        const c = chips.querySelector(`[data-p="${CSS.escape(p)}"]`) as HTMLElement | null;
+        c?.toggleClass("is-on", this.boardProject === p);
+      }
+      const list = all.filter((e) => (!this.boardProject || proj(e) === this.boardProject) && (!this.q || e.text.includes(this.q)));
+      boardEl.empty();
+      const known = new Set(STATUSES.map((s) => s.toLowerCase()));
+      for (const s of STATUSES) {
+        const items = list.filter((e) => st(e).toLowerCase() === s.toLowerCase() || (s === "On hold" && !known.has(st(e).toLowerCase())));
+        const col = boardEl.createDiv({ cls: "ce-board-col" });
+        const hd = col.createDiv({ cls: "ce-board-head" });
+        this.badge(hd, s);
+        hd.createSpan({ cls: "ce-lab-muted", text: String(items.length) });
+        col.ondragover = (ev) => { ev.preventDefault(); col.addClass("is-over"); };
+        col.ondragleave = () => col.removeClass("is-over");
+        col.ondrop = (ev) => {
+          ev.preventDefault(); col.removeClass("is-over");
+          const path = ev.dataTransfer?.getData("text/x-chemedit-exp");
+          const e = all.find((x) => x.f.path === path);
+          if (e) void setStatus(e, s);
+        };
+        for (const e of items.slice(0, 60)) {
+          const card = col.createDiv({ cls: "ce-board-card", attr: { draggable: "true" } });
+          card.ondragstart = (ev) => { ev.dataTransfer?.setData("text/x-chemedit-exp", e.f.path); card.addClass("is-drag"); };
+          card.ondragend = () => card.removeClass("is-drag");
+          const top = card.createDiv({ cls: "ce-board-top" });
+          top.createSpan({ cls: "ce-board-code", text: e.d.code ?? e.f.basename });
+          this.badge(top, st(e), (ev) => statusMenu(e, ev));
+          if (e.d.title) card.createDiv({ cls: "ce-board-title", text: e.d.title });
+          const y = yieldOf(e);
+          const meta = [proj(e), e.d.date, y !== null ? y.toFixed(0) + "%" : ""].filter(Boolean).join(" · ");
+          if (meta) card.createDiv({ cls: "ce-lab-muted ce-board-meta", text: meta });
+          card.onclick = () => this.openNote(e.f);
+        }
+        if (items.length > 60) col.createDiv({ cls: "ce-lab-muted", text: `+ ${items.length - 60} more` });
+      }
+      drawProjects(list);
+    };
+    const drawProjects = (list: ExpRow[]) => {
+      projEl.empty();
+      const by = new Map<string, ExpRow[]>();
+      for (const e of list) { const p = proj(e) || "(no project)"; (by.get(p) ?? by.set(p, []).get(p)!).push(e); }
+      if (by.size) {
+        projEl.createEl("h3", { cls: "ce-board-h", text: "Projects" });
+        const grid = projEl.createDiv({ cls: "ce-board-projects" });
+        for (const [name, l] of [...by].sort((a, b) => b[1].length - a[1].length)) {
+          const n = (re: RegExp) => l.filter((e) => re.test(st(e))).length;
+          const done = n(/complete/i), act = n(/running|work|purif/i), bad = n(/fail/i);
+          const ys = l.map(yieldOf).filter((y): y is number => y !== null);
+          const last = Math.max(...l.map((e) => e.f.stat.mtime));
+          const c = grid.createDiv({ cls: "ce-lab-panel ce-board-proj" });
+          c.createDiv({ cls: "ce-lab-strong", text: name });
+          c.createDiv({ cls: "ce-lab-muted", text: `${l.length} experiments · best yield ${ys.length ? Math.max(...ys).toFixed(0) + "%" : "–"} · last change ${new Date(last).toLocaleDateString()}` });
+          const bar = c.createDiv({ cls: "ce-board-bar", attr: { "aria-label": `${done} completed · ${act} in progress · ${bad} failed` } });
+          for (const [cls, k] of [["ok", done], ["act", act], ["bad", bad]] as const) bar.createSpan({ cls, attr: { style: `width:${(100 * k) / l.length}%` } });
+          const noYield = l.filter((e) => /complete/i.test(st(e)) && yieldOf(e) === null).length;
+          if (noYield) c.createDiv({ cls: "ce-board-warn", text: `${noYield} completed without a yield` });
+          const acts = c.createDiv({ cls: "ce-board-actions" });
+          if (name !== "(no project)") {
+            const f = acts.createEl("button", { text: "Only this project" }); f.onclick = () => { this.boardProject = name; draw(); };
+            if (!this.embed) { const m = acts.createEl("button", { text: "Route map" }); m.onclick = () => { this.mapProject = name; this.go("synthesis"); }; }
+            const si = acts.createEl("button", { text: "SI draft", attr: { "aria-label": "Supporting Information draft from the completed experiments of this project" } });
+            si.onclick = () => { void import("./sinote").then(({ createSiNote }) => createSiNote(this.plugin, name)); };
+          }
+        }
+      }
+      // to do
+      const week = Date.now() - 7 * 864e5, twoWeeks = Date.now() - 14 * 864e5;
+      const todo: Array<{ e: ExpRow; msg: string }> = [];
+      for (const e of list) {
+        const s = st(e);
+        if (/complete/i.test(s) && yieldOf(e) === null) todo.push({ e, msg: "Completed: add the product mass (no yield yet)" });
+        else if (/running|work|purif/i.test(s) && e.f.stat.mtime < week) todo.push({ e, msg: "In progress, unchanged for over a week: update the status?" });
+        else if (/planned/i.test(s) && e.f.stat.mtime < twoWeeks) todo.push({ e, msg: "Planned over two weeks ago: start it, or put it on hold?" });
+      }
+      if (todo.length) {
+        projEl.createEl("h3", { cls: "ce-board-h", text: "To do" });
+        const p = projEl.createDiv({ cls: "ce-lab-panel" });
+        for (const t of todo.slice(0, 30)) {
+          const row = p.createDiv({ cls: "ce-lab-alert" });
+          setIcon(row.createSpan({ cls: "ce-lab-alerticon" }), "flask-conical");
+          row.createSpan({ cls: "ce-lab-alertt", text: `${t.e.d.code ?? t.e.f.basename}${t.e.d.title ? " · " + t.e.d.title : ""}` });
+          row.createSpan({ cls: "ce-lab-alertm", text: t.msg });
+          row.onclick = () => this.openNote(t.e.f);
+        }
+      }
+    };
+    for (const p of ["", ...projects]) {
+      const c = chips.createEl("button", { cls: "ce-lab-chip", text: p || "All projects", attr: { "data-p": p } });
+      c.onclick = () => { this.boardProject = p; draw(); };
+    }
+    search.oninput = () => { this.q = search.value.toLowerCase(); draw(); };
+    draw();
   }
 
   // ---------------------------------------------------------------- experiments
@@ -444,12 +682,11 @@ export class LabCore extends Component {
     const counts = new Map<string, number>();
     for (const r of rows) counts.set(r.d.status ?? "Planned", (counts.get(r.d.status ?? "Planned") ?? 0) + 1);
     const projects = [...new Set(rows.map((r) => r.d.project).filter(Boolean))] as string[];
-    let project = "";
     let lim = this.embed?.limit ?? Infinity;
     let listToken = 0;
     const list = () => {
       body.empty();
-      const fAll = rows.filter((r) => (!this.filter || (r.d.status ?? "Planned") === this.filter) && (!project || r.d.project === project) && (!this.q || this.q.split(/\s+/).every((w) => r.text.includes(w))));
+      const fAll = rows.filter((r) => rowPasses({ status: this.filter, project: this.expProject, minYield: this.minYield, search: this.q }, { status: r.d.status ?? "Planned", project: r.d.project ?? "", yieldPct: r.calc.products[0]?.yieldPct ?? null, text: r.text }));
       const f = fAll.slice(0, lim);
       const tok = ++listToken;
       if (fAll.length > lim) window.setTimeout(() => { if (listToken !== tok) return; const more = body.createEl("button", { cls: "ce-lab-more", text: `Show more (${fAll.length - lim} left)` }); more.onclick = () => { lim += Math.max(6, this.embed?.limit ?? 12); list(); }; }, 0);
@@ -462,6 +699,8 @@ export class LabCore extends Component {
         for (const r of f) {
           const c = g.createDiv({ cls: "ce-lab-card" });
           c.onclick = () => this.openNote(r.f);
+          const yc = this.colorBy === "yield" ? yieldColor(r.calc.products[0]?.yieldPct ?? null) : null;
+          if (yc) { c.addClass("has-yield-color"); c.style.setProperty("--ce-yield", yc); }
           const h = c.createDiv({ cls: "ce-lab-cardh" });
           h.createSpan({ cls: "ce-lab-code", text: r.d.code ?? r.f.basename });
           this.badge(h, r.d.status ?? "Planned", (e) => setStatus(r, e));
@@ -482,21 +721,73 @@ export class LabCore extends Component {
           tr.createEl("td", { text: r.d.title ?? "" });
           tr.createEl("td", { text: r.d.project ?? "" });
           tr.createEl("td", { text: r.calc.refMmol !== null ? `${+r.calc.refMmol.toFixed(2)} mmol` : "" });
-          tr.createEl("td", { cls: "ce-lab-num", text: yld(r) });
+          const ytd = tr.createEl("td", { cls: "ce-lab-num", text: yld(r) });
+          const ytc = this.colorBy === "yield" ? yieldColor(r.calc.products[0]?.yieldPct ?? null) : null;
+          if (ytc) { ytd.style.background = ytc; ytd.style.color = "#fff"; }
           tr.createEl("td", { cls: "ce-lab-muted", text: r.d.date ?? "" });
           this.badge(tr.createEl("td"), r.d.status ?? "Planned", (e) => setStatus(r, e));
         }
       }
     };
     this.toolbar({ statuses: sts, counts, placeholder: "Search code, compound, solvent, text…", modes: true, onChange: list, extra: (el) => {
-      if (!projects.length) return;
-      const s = el.createEl("select", { cls: "dropdown" });
-      s.createEl("option", { value: "", text: "All projects" });
-      for (const p of projects) s.createEl("option", { value: p, text: p });
-      s.onchange = () => { project = s.value; list(); };
+      if (!this.embed) this.viewControls(el);
+      if (projects.length) {
+        const s = el.createEl("select", { cls: "dropdown" });
+        s.createEl("option", { value: "", text: "All projects" });
+        for (const p of projects) s.createEl("option", { value: p, text: p });
+        s.value = this.expProject;
+        s.onchange = () => { this.expProject = s.value; list(); };
+      }
+      const my = el.createEl("input", { type: "number", cls: "ce-lab-minyield", value: this.minYield !== undefined ? String(this.minYield) : "", attr: { placeholder: "yield ≥ %", min: "0", max: "100", "aria-label": "Only experiments with at least this yield" } });
+      my.oninput = () => { const v = parseFloat(my.value); this.minYield = isFinite(v) ? v : undefined; list(); };
+      const cb = el.createEl("button", { cls: "clickable-icon" + (this.colorBy ? " is-active" : ""), attr: { "aria-label": "Colour by yield" } });
+      setIcon(cb, "percent");
+      cb.onclick = () => { this.colorBy = this.colorBy ? undefined : "yield"; cb.toggleClass("is-active", !!this.colorBy); list(); };
     } });
     const body = this.main.createDiv({ cls: "ce-lab-body" });
     list();
+  }
+
+  // ---------------------------------------------------------------- saved views
+
+  private views(): SavedView[] {
+    const st = this.plugin.settings as unknown as { savedViews?: SavedView[] };
+    if (!Array.isArray(st.savedViews)) st.savedViews = [];
+    return st.savedViews;
+  }
+  private currentView(name: string): SavedView {
+    return { id: newViewId(this.views()), name, ...(this.filter ? { status: this.filter } : {}), ...(this.expProject ? { project: this.expProject } : {}), ...(this.minYield !== undefined ? { minYield: this.minYield } : {}), ...(this.q.trim() ? { search: this.q.trim() } : {}), ...(this.colorBy ? { colorBy: this.colorBy } : {}) };
+  }
+  applyView(v: SavedView, redraw = true) {
+    this.filter = v.status ?? ""; this.expProject = v.project ?? ""; this.minYield = v.minYield; this.q = (v.search ?? "").toLowerCase(); this.colorBy = v.colorBy;
+    if (redraw) void this.renderPage();
+  }
+  /** "Views" menu + "Save view" in the experiment toolbar */
+  private viewControls(el: HTMLElement) {
+    const b = el.createEl("button", { cls: "ce-lab-viewbtn", text: "Views ▾", attr: { "aria-label": "Saved views" } });
+    b.onclick = (e) => {
+      const m = new Menu();
+      const vs = this.views();
+      if (!vs.length) m.addItem((i) => i.setTitle("No saved views yet"));
+      for (const v of vs) m.addItem((i) => i.setTitle(v.name).setIcon("sliders-horizontal").onClick(() => this.applyView(v)));
+      m.addSeparator();
+      m.addItem((i) => i.setTitle("Save the current filters as a view…").setIcon("check-circle").onClick(() => {
+        new PromptModal(this.app, "Save view", "Name, e.g. Good yields", this.filter || this.expProject || "My view", (name) => {
+          const list = this.views();
+          const old = list.findIndex((x) => x.name.toLowerCase() === name.toLowerCase());
+          const nv = this.currentView(name);
+          if (old >= 0) { nv.id = list[old].id; list[old] = nv; } else list.push(nv);
+          void this.plugin.saveSettings();
+          new Notice(`Saved view “${nv.name}”`);
+        }).open();
+      }));
+      if (vs.length) m.addItem((i) => i.setTitle("Delete a view…").setIcon("trash-2").onClick(() => {
+        const dm = new Menu();
+        for (const v of vs) dm.addItem((j) => j.setTitle(`Delete “${v.name}”`).onClick(() => { const k = this.views().findIndex((x) => x.id === v.id); if (k >= 0) this.views().splice(k, 1); void this.plugin.saveSettings(); new Notice(`Deleted “${v.name}”`); }));
+        dm.showAtMouseEvent(e);
+      }));
+      m.showAtMouseEvent(e);
+    };
   }
 
   private async setElnStatus(f: TFile, s: string) {
@@ -780,7 +1071,7 @@ export class LabCore extends Component {
     for (const g of ["Organic", "Analytical", "Bio", "Polymer", "HTE"]) {
       this.main.createDiv({ cls: "ce-lab-sectionh", text: g });
       const grid = this.main.createDiv({ cls: "ce-lab-calcgrid" });
-      const items = g === "HTE" ? [{ id: "hte", title: "HTE planner", icon: "grid-3x3", desc: "Visual plate/vial screen: prep step, stock solutions, pipetting sheet, HPLC yields, Bayesian next batch." }] : CALCS.filter((c) => c.group === g);
+      const items = g === "HTE" ? [{ id: "hte", title: "HTE plate screen", icon: "grid-3x3", desc: "Rows x columns plate map: what varies, what goes in every well, the yields and the dispense list." }] : CALCS.filter((c) => c.group === g);
       for (const c of items) {
         const b = grid.createDiv({ cls: "ce-lab-calccard", attr: { role: "button", tabindex: "0" } });
         setIcon(b.createDiv({ cls: "ce-lab-calcicon" }), c.icon);
@@ -791,15 +1082,25 @@ export class LabCore extends Component {
     }
   }
 
+  /** Insert text into the note you were last editing; returns false when no note is open. */
+  insertIntoLastNote(block: string): boolean {
+    const md = this.lastMd && this.app.workspace.getLeavesOfType("markdown").some((l) => l.view === this.lastMd) ? this.lastMd : null;
+    if (!md?.editor || !md.file) return false;
+    md.editor.replaceSelection(block);
+    void this.app.workspace.revealLeaf(md.leaf);
+    new Notice(`Inserted into ${md.file.basename}`);
+    return true;
+  }
+  /** Insert a block into the last note, or copy it when no note is open. */
+  async insertBlockText(block: string, label: string) {
+    if (this.insertIntoLastNote("\n" + block)) return;
+    await navigator.clipboard.writeText(block).catch(() => {});
+    new Notice(`${label}: open a note first — the block was copied to the clipboard`);
+  }
+
   private async insertCalc(id: string) {
     const block = "\n" + calcBlock(id);
-    const md = this.lastMd && this.app.workspace.getLeavesOfType("markdown").some((l) => l.view === this.lastMd) ? this.lastMd : null;
-    if (md?.editor && md.file) {
-      md.editor.replaceSelection(block);
-      void this.app.workspace.revealLeaf(md.leaf);
-      new Notice(`Inserted into ${md.file.basename}`);
-      return;
-    }
+    if (this.insertIntoLastNote(block)) return;
     const dir = "Calculations";
     if (!this.app.vault.getAbstractFileByPath(dir)) await this.app.vault.createFolder(dir).catch(() => {});
     const name = `${dir}/${(CALC_BY_ID.get(id)?.title ?? "HTE screen").replace(/[\\/:*?"<>|]/g, "-")} ${today()}.md`;
@@ -827,6 +1128,22 @@ class FolderPrompt extends Modal {
     let v = this.value;
     new Setting(this.contentEl).setName(this.field).addText((t) => { t.setValue(v).onChange((x) => (v = x)); window.setTimeout(() => t.inputEl.focus(), 30); t.inputEl.onkeydown = (e) => { if (e.key === "Enter") { void this.onOk(v.trim().replace(/\/$/, "")); this.close(); } }; });
     new Setting(this.contentEl).addButton((b) => b.setButtonText("Save").setCta().onClick(() => { void this.onOk(v.trim().replace(/\/$/, "")); this.close(); }));
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+/** Small "what is this?" dialog for a feature that lives in a code block: description, example, insert / copy. */
+class FeatureModal extends Modal {
+  constructor(private lab: LabCore, private title: string, private desc: string, private code: string, private extra?: { l: string; run: () => void }) { super(lab.app); }
+  onOpen() {
+    this.titleEl.setText(this.title);
+    const c = this.contentEl;
+    c.createDiv({ text: this.desc });
+    c.createEl("pre", { cls: "ce-fb-info", text: this.code });
+    const row = new Setting(c);
+    if (this.extra) row.addButton((b) => b.setButtonText(this.extra!.l).onClick(() => { this.close(); this.extra!.run(); }));
+    row.addButton((b) => b.setButtonText("Copy").onClick(async () => { await navigator.clipboard.writeText(this.code).catch(() => {}); new Notice("Copied"); }));
+    row.addButton((b) => b.setButtonText("Insert into note").setCta().onClick(() => { this.close(); void this.lab.insertBlockText(this.code, this.title); }));
   }
   onClose() { this.contentEl.empty(); }
 }

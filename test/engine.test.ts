@@ -10,6 +10,11 @@ import { parsePlan, layoutPlan, serializePlan, viewGraph, makeFilter, stepReacti
 import { richRuns, plainOf } from "../src/chem/richtext";
 import { planToCdxml, planToSvg } from "../src/chem/planexport";
 import { cloneDoc, addAtom, addBond } from "../src/chem/model";
+import { codeNumbersIn, matchExperiment, attachMarkdown, parseAttachBlock, parseEmbedSize, splitEmbed } from "../src/attach/inbox";
+import { rowPasses, yieldColor, findView } from "../src/chem/views";
+import { parseJcamp } from "../src/attach/jcamp";
+import { readDelimited } from "../src/attach/xlsx";
+import { setJournalStyle } from "../src/chem/journals";
 
 let fails = 0;
 const eq = (name: string, got: any, exp: any) => {
@@ -171,6 +176,19 @@ for (const [fmt, w] of [["rxn", writeRxn], ["cdxml", writeCdxml], ["ket", writeK
   eq("pyridine H2", predictNmr(parseAny("c1ccncc1")).h[0].shift > 8.3, true);
   eq("kekulé pyrrole NH kept", predictNmr(parseAny("C1=CNC=C1")).h.some((s) => s.exch), true);
   eq("spectrum svg", spectrumSvg(an.h, { nucleus: "1H", mhz: 400 }).includes("ce-nmr-sig"), true);
+  // fused heteroaromatics: the benzo ring is not symmetric (indole H4 7.65 / H7 7.40 / H6 7.19 / H5 7.12)
+  const ind = predictNmr(parseAny("c1ccc2[nH]ccc2c1")).h.filter((s) => !s.exch && s.shift > 7.0).map((s) => s.shift);
+  eq("indole benzo H all different", new Set(ind.map((x) => x.toFixed(2))).size, ind.length);
+  near("indole H4", Math.max(...ind), 7.65, 0.15);
+  const q = predictNmr(parseAny("c1ccc2ncccc2c1")).h.map((s) => s.shift);
+  near("quinoline H8", q.sort((a, b) => b - a)[2], 8.11, 0.2);
+  near("aryl acetate CH3", predictNmr(parseAny("CC(=O)Oc1ccccc1")).h.find((s) => s.n === 3)!.shift, 2.29, 0.15);
+  near("Boc NH", predictNmr(parseAny("CC(C)(C)OC(=O)NCC")).h.find((s) => s.exch)!.shift, 4.7, 0.3);
+  near("anilide NH", predictNmr(parseAny("CC(=O)Nc1ccccc1")).h.find((s) => s.exch)!.shift, 7.3, 0.3);
+  // 8-aminoquinoline amides: chelated N-H and deshielded H-7
+  near("8-AQ benzamide NH", predictNmr(parseAny("O=C(Nc1cccc2cccnc12)c1ccccc1")).h.find((s) => s.exch)!.shift, 10.7, 0.3);
+  near("8-AQ acetamide NH", predictNmr(parseAny("CC(=O)Nc1cccc2cccnc12")).h.find((s) => s.exch)!.shift, 9.8, 0.3);
+  eq("8-AQ H-7 deshielded", Math.max(...predictNmr(parseAny("CC(=O)Nc1cccc2cccnc12")).h.filter((s) => !s.exch).map((s) => s.shift)) > 8.5, true);
 }
 // synthesis-plan parser
 {
@@ -481,6 +499,43 @@ const CDX = `<?xml version="1.0" encoding="UTF-8" ?>
   u16(0); u16(0); u16(0);
   const d = parseCdx(new Uint8Array(parts));
   eq("cdx reads from the document object", [d.atoms.length, d.bonds.length, d.atoms.map((a) => a.el).join(","), d.style?.bondLength], [2, 1, "C,O", 30]);
+}
+
+// journal drawing styles (ChemDraw style sheets)
+{
+  const d = parseAny("CC(=O)Oc1ccccc1C(=O)O");
+  eq("default CDXML is ACS 1996", /BondLength="14.40" LineWidth="0.60"/.test(writeCdxml(d)), true);
+  const acsSvg = renderSVG(d, { bondLength: 30 });
+  setJournalStyle("rsc");
+  eq("RSC CDXML header", /BondLength="12.19" LineWidth="0.45" BoldWidth="1.59" HashSpacing="1.76" MarginWidth="1.25" BondSpacing="20"/.test(writeCdxml(d)), true);
+  eq("RSC changes the drawing", renderSVG(d, { bondLength: 30 }) !== acsSvg, true);
+  eq("RSC CDXML still parses", parseCdxml(writeCdxml(d)).atoms.length, d.atoms.length);
+  setJournalStyle("nonsense");
+  eq("unknown style falls back to ACS", renderSVG(d, { bondLength: 30 }), acsSvg);
+}
+
+{
+  eq("attach: experiment code in file names", [codeNumbersIn("EXP-450_1H.jdx", "EXP"), codeNumbersIn("IMG exp450 tlc.jpg", "EXP"), codeNumbersIn("EXPO-12.jpg", "EXP"), codeNumbersIn("EXP-4501.jpg", "EXP")], [[450], [450], [], [4501]]);
+  eq("attach: file matched to experiment by number", matchExperiment("EXP-45_HPLC.csv", "EXP", [{ code: "EXP-450" }, { code: "EXP-045" }])?.code, "EXP-045");
+  eq("attach: markdown per file type", [attachMarkdown("a.jpg"), attachMarkdown("b.docx"), attachMarkdown("c.jdx")], ["![[a.jpg]]", "[[b.docx]]", "```chem-attach\nfile: c.jdx\n```"]);
+  eq("attach: block options", parseAttachBlock("file: [[x.xlsx]]\ncaption: screen"), { file: "x.xlsx", caption: "screen" });
+  const j = parseJcamp("##TITLE=t\n##JCAMP-DX=4.24\n##DATA TYPE=NMR SPECTRUM\n##XUNITS=PPM\n##FIRSTX=10\n##LASTX=0\n##XYDATA=(X++(Y..Y))\n10 1 2 3 4 5 6\n##END=");
+  eq("size: 400x300", parseEmbedSize("400x300"), { width: 400, height: 300 });
+  eq("size: width only", parseEmbedSize("400"), { width: 400 });
+  eq("size: height only", parseEmbedSize("x300"), { height: 300 });
+  eq("size: none or text", [parseEmbedSize(""), parseEmbedSize("caption words"), parseEmbedSize(null)], [{}, {}, {}]);
+  eq("size: split embed link", splitEmbed("![[EXP-1_1H.jdx|500x240]]"), { file: "EXP-1_1H.jdx", width: 500, height: 240 });
+  eq("size: block size line", parseAttachBlock("file: a.csv\nsize: 320x200"), { file: "a.csv", caption: "", height: 200, width: 320 });
+  {
+    const rows = [{ status: "Completed", project: "A", yieldPct: 82, text: "boc suzuki" }, { status: "Completed", project: "B", yieldPct: 30, text: "amide" }, { status: "Failed", project: "A", yieldPct: null, text: "suzuki ni" }];
+    eq("views: status and yield", rows.map((r) => rowPasses({ status: "Completed", minYield: 50 }, r)), [true, false, false]);
+    eq("views: project and search", rows.map((r) => rowPasses({ project: "A", search: "suzuki" }, r)), [true, false, true]);
+    eq("views: empty view passes all", rows.map((r) => rowPasses({}, r)), [true, true, true]);
+    eq("views: colour scale", [yieldColor(null), yieldColor(0), yieldColor(100)], [null, "hsl(5 70% 48%)", "hsl(130 70% 42%)"]);
+    eq("views: find by name or id", [findView([{ id: "v1", name: "Good yields" }], "good YIELDS")?.id, findView([{ id: "v1", name: "x" }], "v1")?.name], ["v1", "x"]);
+  }
+  eq("attach: JCAMP AFFN read", [j.kind, j.x.length, j.y[0], j.x[0]], ["NMR", 6, 1, 10]);
+  eq("attach: CSV with semicolons and quotes", readDelimited('a;b\n1;"x;y"\n'), [["a", "b"], ["1", "x;y"]]);
 }
 
 console.log(fails ? `\n${fails} FAILURES` : "\nALL OK");

@@ -7,6 +7,7 @@ import { ElnData, ElnCompound, Role, calculateEln, fmtMass, fmtVol, fmtMmol, fmt
 
 import { insertInSection, ElnCtx, StepModal, PhotoModal, ColumnModal, RecrystModal, AnalyticsModal, RisksModal, EquipmentModal, ElectroModal, ConclusionModal, insertIntoNote, nowHM, dateStamp, suggestHazards } from "./labbook";
 import { TlcModal } from "./tlc";
+import { attachToExperiment } from "./attachments";
 import { CompoundPicker } from "./lab";
 import { CalcPicker } from "./calcview";
 import { nmrBlock } from "./nmrview";
@@ -270,6 +271,7 @@ export class ElnRenderer {
     b("clock", "Time", () => insertIntoNote(this.plugin.app, file, `(${/start/i.test(d.status ?? "") || d.status === "Running" ? "End" : "Start"}: ${nowHM()})`, "experimental", { date: true }), "Insert Start/End time stamp");
     b("scan-line", "TLC", () => new TlcModal(lc).open(), "TLC photo → Rf");
     b("camera", "Photo", () => new PhotoModal(lc).open());
+    b("paperclip", "Attach", () => attachToExperiment(lc), "Attach files: spectra (JCAMP-DX), Excel/CSV tables, PDFs, images, anything. Kept with the experiment and shown in the note.");
     b("filter", "Work-up", () => new StepModal(lc, "workup").open());
     b("columns-3", "Column", () => new ColumnModal(lc).open());
     b("snowflake", "Recryst.", () => new RecrystModal(lc).open());
@@ -488,14 +490,56 @@ ${charact}
 `;
 }
 
-export async function createExperimentFile(app: App, folder: string, code: string, content: string): Promise<TFile> {
+/** Folder note: ELN/EXP-001/EXP-001.md, the note named like its folder (same rule as the Folder Notes plugin). */
+export function isFolderNote(file: TFile): boolean { return !!file.parent && file.parent.path !== "/" && file.parent.name === file.basename; }
+/** Where photos, TLC images and attachments of an experiment go: its own folder, or the shared media folder. */
+export function mediaFolderFor(file: TFile, fallback: string): string { return isFolderNote(file) ? file.parent!.path : fallback; }
+/** The folder that holds the experiment (for a folder note: the folder around its own folder). */
+export function experimentParent(file: TFile): string {
+  const p = isFolderNote(file) ? file.parent!.parent : file.parent;
+  return !p || p.path === "/" ? "" : p.path;
+}
+
+/** New experiment note; with `asFolder` it is a folder note ELN/EXP-001/EXP-001.md. */
+export async function createExperimentFile(app: App, folder: string, code: string, content: string, asFolder = false): Promise<TFile> {
   const dir = normalizePath(folder || "/");
+  const pre = dir === "/" ? "" : dir + "/";
   if (dir !== "/" && !app.vault.getAbstractFileByPath(dir)) await app.vault.createFolder(dir).catch(() => {});
   const safe = code.replace(/[\\/:*?"<>|]/g, "-");
-  let path = normalizePath(`${dir === "/" ? "" : dir + "/"}${safe}.md`);
-  let n = 1;
-  while (app.vault.getAbstractFileByPath(path)) path = normalizePath(`${dir === "/" ? "" : dir + "/"}${safe}-${n++}.md`);
-  return app.vault.create(path, content);
+  const at = (name: string) => normalizePath(asFolder ? `${pre}${name}/${name}.md` : `${pre}${name}.md`);
+  let name = safe, n = 1;
+  while (app.vault.getAbstractFileByPath(at(name)) || (asFolder && app.vault.getAbstractFileByPath(normalizePath(pre + name)))) name = `${safe}-${n++}`;
+  if (asFolder) await app.vault.createFolder(normalizePath(pre + name)).catch(() => {});
+  return app.vault.create(at(name), content);
+}
+
+/**
+ * Move single-note experiments into their own folders (EXP-001.md → EXP-001/EXP-001.md), with the images and files
+ * the note embeds or links when they are not used by another note. Obsidian's own rename keeps every link right.
+ */
+export async function moveExperimentsToFolders(app: App, folder: string): Promise<{ moved: number; files: number; skipped: number }> {
+  const notes = app.vault.getMarkdownFiles().filter((f) => (!folder || f.path.startsWith(folder + "/")) && !isFolderNote(f));
+  let moved = 0, files = 0, skipped = 0;
+  for (const f of notes) {
+    const txt = await app.vault.cachedRead(f);
+    if (!/```eln\s*\n/.test(txt)) continue;
+    const base = f.parent && f.parent.path !== "/" ? f.parent.path + "/" : "";
+    const dir = normalizePath(base + f.basename);
+    if (app.vault.getAbstractFileByPath(dir)) { skipped++; continue; }
+    await app.vault.createFolder(dir);
+    // attachments only this note uses
+    const links = app.metadataCache.resolvedLinks;
+    for (const target of Object.keys(links[f.path] ?? {})) {
+      if (target.endsWith(".md")) continue;
+      const users = Object.entries(links).filter(([src, t]) => src !== f.path && t[target]).length;
+      const af = app.vault.getAbstractFileByPath(target);
+      if (users || !(af instanceof TFile)) continue;
+      try { await app.fileManager.renameFile(af, normalizePath(`${dir}/${af.name}`)); files++; } catch { /* leave it */ }
+    }
+    await app.fileManager.renameFile(f, normalizePath(`${dir}/${f.name}`));
+    moved++;
+  }
+  return { moved, files, skipped };
 }
 
 export function nextExperimentCode(app: App, folder: string, prefix: string): string {
@@ -575,7 +619,7 @@ export async function updateElnInFile(app: App, file: TFile, mut: (d: ElnData) =
 export async function duplicateExperiment(app: App, file: TFile, prefix: string): Promise<TFile> {
   const txt = await app.vault.read(file);
   const d0 = await readEln(app, file);
-  const folder = file.parent?.path === "/" ? "" : file.parent?.path ?? "";
+  const folder = experimentParent(file);
   const pfx = (d0?.code ?? file.basename).replace(/-?\d+[a-z]?$/i, "") || prefix;
   const code = nextExperimentCode(app, folder, pfx);
   const date = isoDate();
@@ -589,7 +633,7 @@ export async function duplicateExperiment(app: App, file: TFile, prefix: string)
     out = withEln(b, d, ["", `> Repeat of [[${file.basename}]]`]);
   }
   out = out.replace(/^(#\s.*)$/m, (h) => h.split(file.basename).join(code));
-  const f = await createExperimentFile(app, folder, code, out);
+  const f = await createExperimentFile(app, folder, code, out, isFolderNote(file));
   await app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => { fm.status = "Planned"; fm.date = date; });
   return f;
 }

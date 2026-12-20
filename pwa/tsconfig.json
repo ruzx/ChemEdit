@@ -20,7 +20,7 @@
     "../src/chem/**/*.ts",
     "../src/editor/**/*.ts",
     "../src/render/**/*.ts",
-    "../types/dom.d.ts",
-    "../types/assets.d.ts"
+    "../types/assets.d.ts",
+    "../types/offline/obsidian-shim.d.ts"
   ]
 }

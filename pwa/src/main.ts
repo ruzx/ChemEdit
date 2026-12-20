@@ -5,21 +5,29 @@ import { app } from "./state";
 import { initDesktop } from "./desktop";
 import { DiskSource } from "./spec/source";
 import { tauri, isDesktop, BrowserStore, FolderStore, fsAccessSupported, pickFolder, restoreFolder, regrant, importBackup, copyAll, kvDel, kvGet, kvSet, syncStores, join, basename, type Store } from "./store";
-import { cachedExperiments, listExperiments, loadExperiment, saveExperiment, insertIntoSection, mediaDir } from "./elnfile";
+import { cachedExperiments, listExperiments, loadExperiment, saveExperiment, insertIntoSection, mediaDirFor, moveExperimentsToFolders } from "./elnfile";
 import { docToMolfile, parseAny } from "../../src/chem/index";
 import { prompt, dialog, popupMenu, resolveName } from "./ui";
 import { libraryView } from "./library";
 import { elnListView, experimentView } from "./elnview";
 import { SAVE_FORMATS, docFromFile, serializeForExt } from "./structfile";
 import { editorOpen, openEditor } from "./editorview";
+import { dashboardView } from "./dashview";
 
 const VERSION = "1.0.0";
 const main = h("main", { class: "app-main" });
 const nav = h("nav", { class: "app-nav" });
+/** right-hand context pane (structure, shelf, route neighbours); opened with the button at the top right */
+const ctxPane = h("aside", { class: "app-ctx", hidden: "" });
+const ctxOn = () => localStorage.getItem("ce.context") === "1";
 let installEvt: any = null;
 
 // line icons (emoji render differently on every platform)
 const NAV_ICON: Record<string, string> = {
+  dashboard: `<rect x="3.5" y="3.5" width="7" height="9" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="5" rx="1.5"/><rect x="13.5" y="11.5" width="7" height="9" rx="1.5"/><rect x="3.5" y="15.5" width="7" height="5" rx="1.5"/>`,
+  routes: `<circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="5.5" r="2"/><circle cx="18.5" cy="18.5" r="2"/><path d="M7.5 18.5h9M7 17l10-10M18.5 7.5v9"/>`,
+  lab: `<path d="M3.5 8 12 3.5 20.5 8v8L12 20.5 3.5 16z"/><path d="M3.5 8 12 12.5 20.5 8M12 12.5v8"/>`,
+  tools: `<rect x="5" y="2.8" width="14" height="18.4" rx="2"/><path d="M8 6.5h8v3.5H8z"/><path d="M8.5 13.5h.01M12 13.5h.01M15.5 13.5h.01M8.5 17h.01M12 17h.01M15.5 17h.01" stroke-width="2.4"/>`,
   library: `<path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/><path d="M12.8 6l4 2.3M11.2 18l-4-2.3" opacity=".75"/>`, // cyclohexa-1,4-diene: inner bonds on opposite edges C1=C2 and C4=C5
   spectra: `<path d="M2.5 20.5h19"/><path d="M3 18.5h2.2l1.2-1.4 1.1 1.4h1.6L10.2 5l1.3 13.5h1.2l.9-6 .9 6h1.2l.7-3.2.7 3.2H21"/>`,
   eln: `<path d="M9 3h6M10 3v5.2L4.6 18.4A1.8 1.8 0 0 0 6.2 21h11.6a1.8 1.8 0 0 0 1.6-2.6L14 8.2V3"/><path d="M7.2 15h9.6"/>`,
@@ -34,13 +42,17 @@ function shell() {
   const brand = h("div", { class: "brand" }, h("img", { src: "icons/icon.svg", alt: "" }), h("span", {}, "ChemEdit"));
   const storeBadge = h("button", { class: "store-badge", title: "Where your files are saved", onclick: () => app.go("#/settings") });
   nav.append(brand,
+    navLink("#/dashboard", "dashboard", "Dashboard"),
     navLink("#/library", "library", "Structures"),
     navLink("#/eln", "eln", "Lab notebook"),
+    navLink("#/lab", "lab", "Lab"),
+    navLink("#/routes", "routes", "Routes"),
+    navLink("#/tools", "tools", "Calculators"),
     navLink("#/spectra", "spectra", "Spectra"),
     navLink("#/settings", "settings", "Settings"),
     h("div", { class: "spacer" }), storeBadge);
   (nav as any).__badge = storeBadge;
-  document.body.append(nav, main);
+  document.body.append(nav, main, ctxPane);
 }
 function updateBadge() {
   const b = (nav as any).__badge as HTMLElement;
@@ -63,8 +75,11 @@ async function route() {
     if (top === "library") await libraryView(view, sub);
     else if (top === "eln") { if (sub) await experimentView(view, sub); else await elnListView(view); }
     else if (top === "spectra") await spectraView(view, sub);
+    else if (top === "dashboard") await dashboardView(view);
+    else if (top === "routes" || top === "tools" || top === "lab" || top === "note") await labsView(top, view, sub);
     else if (top === "settings") settingsView(view);
     else app.go("#/library");
+    void updateContext(top, sub, view);
   } catch (e: any) {
     if (e?.name === "PermissionNeeded" || (app.store.kind === "folder" && /NotAllowed|permission/i.test(String(e)))) {
       if (app.store instanceof FolderStore) app.store.granted = false;
@@ -91,6 +106,43 @@ function reconnectCard() {
     } }, "Open " + name),
     h("p", { class: "muted small" }, "Tired of the question on a phone? Settings → Storage → keep files in this browser and sync with the folder only when you want."),
   );
+}
+
+// ---------------------------------------------------------------- calculators and route map (labs.js, loaded on demand)
+let labsMod: any = null;
+function loadLabs(): Promise<any> {
+  if (labsMod) return Promise.resolve(labsMod);
+  return new Promise((res, rej) => {
+    const sc = document.createElement("script");
+    sc.src = "labs.js?v=" + VERSION;
+    sc.onload = () => { labsMod = (window as any).ChemEditLabs; labsMod ? res(labsMod) : rej(new Error("Lab tools did not load")); };
+    sc.onerror = () => rej(new Error("Could not load the lab tools (offline before they were cached?)"));
+    document.head.append(sc);
+  });
+}
+/** The context pane follows the open experiment or note; on the Lab and route pages it keeps the last one (or the map selection). */
+async function updateContext(top: string, sub: string, view: HTMLElement) {
+  const eligible = ["eln", "note", "lab", "routes"].includes(top);
+  const btn = h("button", { class: "ctx-toggle" + (ctxOn() ? " on" : ""), title: "Context: structure, what is in stock, the route around this experiment", onclick: () => {
+    localStorage.setItem("ce.context", ctxOn() ? "0" : "1");
+    void updateContext(top, sub, view);
+  } }, "◧ Context");
+  view.querySelector(".ctx-toggle")?.remove();
+  if (eligible) view.prepend(btn);
+  const show = eligible && ctxOn();
+  btn.classList.toggle("on", show);
+  if (show) ctxPane.removeAttribute("hidden"); else ctxPane.setAttribute("hidden", "");
+  if (!show) return;
+  const path = (top === "eln" || top === "note") && sub ? sub : null;
+  const mod = await loadLabs();
+  await mod.contextShow(ctxPane, path);
+}
+
+async function labsView(page: "routes" | "tools" | "lab" | "note", root: HTMLElement, sub: string) {
+  root.append(h("div", { class: "spinner big" }));
+  const mod = await loadLabs();
+  root.replaceChildren();
+  await (page === "routes" ? mod.routesView(root, sub) : page === "lab" ? mod.labPage(root, sub) : page === "note" ? mod.notePage(root, sub) : mod.toolsView(root, sub));
 }
 
 // ---------------------------------------------------------------- spectra (loaded on demand)
@@ -145,8 +197,8 @@ const spectraHost = {
     const f = await loadExperiment(path);
     let add = "- " + text;
     if (image) {
-      await app.store.mkdir(mediaDir());
-      await app.store.write(join(mediaDir(), image.name), image.blob);
+      await app.store.mkdir(mediaDirFor(path));
+      await app.store.write(join(mediaDirFor(path), image.name), image.blob);
       add += `\n  ![[${image.name}]]`;
     }
     f.body = insertIntoSection(f.body, /analytical|characteri[sz]ation|analysis/i, "Analytical Data", add);
@@ -186,10 +238,26 @@ function settingsView(root: HTMLElement) {
   const user = h("input", { class: "inp", value: s.userName, placeholder: "e.g. R. Sitdikov", onchange: () => saveSettings({ userName: user.value.trim() }) });
   const subs = h("input", { type: "checkbox", checked: s.elnSubfolders, onchange: () => saveSettings({ elnSubfolders: subs.checked }) });
   const allMd = h("input", { type: "checkbox", checked: s.elnAllNotes, onchange: () => saveSettings({ elnAllNotes: allMd.checked }) });
+  const inboxDir = h("input", { class: "inp", value: s.inboxFolder, onchange: () => saveSettings({ inboxFolder: inboxDir.value.trim().replace(/^\/|\/$/g, "") }) });
+  const inboxAuto = h("input", { type: "checkbox", checked: s.inboxAuto, onchange: () => saveSettings({ inboxAuto: inboxAuto.checked }) });
+  const fnotes = h("input", { type: "checkbox", checked: s.elnFolderNotes, onchange: () => saveSettings({ elnFolderNotes: fnotes.checked }) });
+  const moveBtn = h("button", { class: "btn small" }, "Move existing experiments into folders…");
+  moveBtn.onclick = async () => {
+    if (!(await confirmDlg("Each experiment note EXP-001.md becomes EXP-001/EXP-001.md, and the photos and files it links move with it. Links keep working in ChemEdit and Obsidian. Experiments already in a folder are left alone.", "Move"))) return;
+    moveBtn.disabled = true;
+    try {
+      const r = await moveExperimentsToFolders((d, t) => { moveBtn.textContent = `Moving… ${d}/${t}`; });
+      toast(`Moved ${r.moved} experiment${r.moved === 1 ? "" : "s"} and ${r.files} file${r.files === 1 ? "" : "s"}` + (r.skipped.length ? `; ${r.skipped.length} skipped (folder already there)` : ""), "ok", 6000);
+    } catch (e: any) { toast("Could not move: " + (e?.message ?? e), "err", 6000); }
+    moveBtn.disabled = false; moveBtn.textContent = "Move existing experiments into folders…";
+  };
   root.append(sec("Lab notebook",
     row("Experiments folder", folder, "Notes are Markdown with a ```eln block — point Obsidian at the same folder to use them in both."),
     row("Code prefix", prefix, "Experiments are numbered PREFIX-001, PREFIX-002 … Only notes whose file name starts like that are read, so other notes in the folder cost no time."),
     row("Look in sub-folders", subs, "Off (fastest): only the experiments folder itself. On: also project sub-folders, two levels deep."),
+    row("One folder per experiment", h("div", { class: "col", style: "align-items:flex-start" }, fnotes, moveBtn), "New experiments become EXP-001/EXP-001.md (a folder note, as in the Folder Notes plugin for Obsidian); their photos, TLC images, spectra and files are kept in that folder. Off: one note each, images in the shared media folder."),
+    row("Inbox folder", inboxDir, "Drop photos, spectra (JCAMP-DX), Excel files … here. Any file whose name holds an experiment code, e.g. EXP-012_1H.jdx or IMG EXP-012.jpg, is moved into that experiment and shown in its notes. Point your NMR/HPLC export or phone upload folder here."),
+    row("File the inbox automatically", inboxAuto, "When the dashboard opens. Off: use the File now button."),
     row("Read every note", allMd, "Also open .md files with other names to look for an eln block (slow with many notes, especially on phones)."),
     row("Your name", user, "Added as author to new experiments.")));
 

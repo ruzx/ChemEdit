@@ -1,5 +1,5 @@
 // ChemEdit (new) — lightweight chemical structure editor for Obsidian.
-import { App, Editor, MarkdownPostProcessorContext, MarkdownView, Menu, Notice, Plugin, TFile, normalizePath } from "obsidian";
+import { App, Editor, MarkdownPostProcessorContext, MarkdownView, Menu, Notice, Plugin, TFile, normalizePath, debounce } from "obsidian";
 import { ChemEditSettings, ChemEditSettingTab, DEFAULT_SETTINGS, BlockFormat } from "./settings";
 import { ChemEditorModal, EditorModalOptions, EditorResult } from "./modal";
 import { StructureView, ChemFileEmbed, BLOCK_LANGS, contentFor, BlockLang } from "./render";
@@ -21,10 +21,14 @@ import { SynthesisPlanBlock, PlanView, PLAN_VIEW } from "./synthplan";
 import { LabEmbedBlock } from "./embeds";
 import { NmrBlock, nmrBlock } from "./nmrview";
 import { BlockPicker } from "./inserts";
+import { openFeedback, captureErrors } from "./feedback";
 import { collectNoteStructures, structuresToCdxml } from "./noteexport";
 import { CALCS } from "../chem/calcs";
 import { TlcModal } from "./tlc";
 import { PhotoModal, StepModal, elnCtxForFile } from "./labbook";
+import { SiProjectModal } from "./sinote";
+import { setJournalStyle } from "../chem/journals";
+import { AttachBlock, AnnotateModal, upgradeEmbeds, fileInbox, PhotoToExperimentModal } from "./attachments";
 import { ElnRenderer, PromptModal, experimentTemplate, createExperimentFile, nextExperimentCode, elnFromDoc } from "./eln";
 import { ElnData } from "../chem/eln";
 import { setSvg } from "../render/dom";
@@ -36,6 +40,8 @@ const FILE_EXTS = ["mol", "chemedit", "smi", "sdf", "rxn", "cdxml", "ket", "cml"
 
 export default class ChemEditPlugin extends Plugin {
   settings: ChemEditSettings = { ...DEFAULT_SETTINGS };
+  /** where the "Report a problem" button sends issues */
+  readonly repoUrl = "https://github.com/ruzx/obsidian-chemedit";
   api!: ChemEditAPI;
   view!: StructureView;
   private headless: HeadlessShim | null = null;
@@ -43,6 +49,8 @@ export default class ChemEditPlugin extends Plugin {
 
   async onload() {
     await this.loadSettings();
+    this.register(captureErrors());
+    setJournalStyle(this.settings.journalStyle);
     this.view = new StructureView(this);
     this.api = buildChemEditAPI(this);
     window.ChemEditAPI = this.api;
@@ -74,6 +82,7 @@ export default class ChemEditPlugin extends Plugin {
     this.addCommand({ id: "edit-structure-at-cursor", name: "Edit structure at cursor", editorCallback: (ed) => this.editAtCursor(ed) });
     this.addCommand({ id: "selection-to-structure", name: "Convert selected SMILES / name to structure", editorCallback: (ed) => this.selectionToStructure(ed) });
     this.addCommand({ id: "open-editor", name: "Open structure editor (copy result)", callback: () => this.openEditor(null, async (r) => { await navigator.clipboard.writeText(r.smiles); new Notice("SMILES copied to clipboard"); }) });
+    this.addCommand({ id: "report-problem", name: "Report a problem or suggestion", callback: () => openFeedback(this) });
     this.addCommand({ id: "new-experiment", name: "New experiment (ELN)", callback: () => this.newExperiment() });
     this.addCommand({ id: "new-experiment-from-drawing", name: "New experiment from a drawn reaction", callback: () => this.openEditor(null, (r) => this.newExperiment(undefined, elnFromDoc(r.doc)), { title: "Draw the reaction", saveLabel: "Create experiment" }) });
     this.addCommand({ id: "insert-experiment-index", name: "Insert experiments index (ELN)", editorCallback: (ed) => ed.replaceSelection("```eln-list\nfolder: " + this.settings.elnFolder + "\n```\n") });
@@ -92,8 +101,10 @@ export default class ChemEditPlugin extends Plugin {
     this.registerMarkdownCodeBlockProcessor("synthesis-map", (src, el, ctx) => ctx.addChild(new SynthesisMapBlock(this, el, src, ctx.sourcePath)));
     const reg = (tag: string, fn: (src: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) => void) => { try { this.registerMarkdownCodeBlockProcessor(tag, fn); } catch { console.warn(`ChemEdit: \`\`\`${tag} already handled by another plugin.`); } };
     reg("synthesis-plan", (src, el, ctx) => ctx.addChild(new SynthesisPlanBlock(this, el, src, ctx)));
-    for (const k of ["chem-gallery", "eln-gallery", "chem-db"] as const) reg(k, (src, el, ctx) => ctx.addChild(new LabEmbedBlock(this, el, src, ctx, k)));
+    for (const k of ["chem-gallery", "eln-gallery", "eln-board", "chem-db"] as const) reg(k, (src, el, ctx) => ctx.addChild(new LabEmbedBlock(this, el, src, ctx, k)));
     reg("chem-nmr", (src, el, ctx) => ctx.addChild(new NmrBlock(this, el, src, ctx)));
+    reg("chem-attach", (src, el, ctx) => ctx.addChild(new AttachBlock(this, el, src, ctx)));
+    this.registerMarkdownPostProcessor((el, ctx) => upgradeEmbeds(this, el, ctx));
     this.addCommand({ id: "insert-block", name: "Insert ChemEdit block (gallery, inventory, plan, NMR…)", editorCallback: (ed) => new BlockPicker(this.app, this, ed).open() });
     this.addCommand({ id: "insert-nmr-prediction", name: "Insert NMR prediction (selected SMILES or draw)", editorCallback: (ed) => {
       const sel = ed.getSelection().trim();
@@ -101,6 +112,7 @@ export default class ChemEditPlugin extends Plugin {
       this.openEditor(null, (r) => ed.replaceSelection(nmrBlock(r.smiles)), { title: "Structure for NMR prediction", saveLabel: "Predict" });
     } });
     this.registerEvent(this.app.workspace.on("file-menu", (menu: Menu, file: unknown) => {
+      if (file instanceof TFile && /^(png|jpe?g|webp|gif|bmp)$/i.test(file.extension)) menu.addItem((i) => i.setTitle("Annotate a copy (arrows, circles, labels)").setIcon("pencil").onClick(() => new AnnotateModal(this.app, file, this.app.workspace.getActiveFile()?.path).open()));
       if (file instanceof TFile && file.extension === "md") menu.addItem((i) => i.setTitle("Export structures to ChemDraw (.cdxml)").setIcon("file-output").onClick(() => { void this.exportNoteCdxml(file); }));
     }));
     this.addCommand({ id: "export-note-cdxml", name: "Export all structures in this note to ChemDraw (CDXML)", checkCallback: (checking) => {
@@ -122,7 +134,25 @@ export default class ChemEditPlugin extends Plugin {
     };
     this.addCommand({ id: "eln-tlc", name: "Lab book: TLC from photo", checkCallback: withNote((c) => new TlcModal(c).open()) });
     this.addCommand({ id: "eln-photo", name: "Lab book: add photo", checkCallback: withNote((c) => new PhotoModal(c).open()) });
+    this.addCommand({ id: "eln-photo-to-experiment", name: "Photo to experiment… (pick the experiment, then take the photo)", callback: () => new PhotoToExperimentModal(this, (f) => { void elnCtxForFile(this, f).then((c) => new PhotoModal(c).open()); }).open() });
+    this.addCommand({ id: "eln-supporting-info", name: "Supporting Information draft from a project's experiments", callback: () => { void new SiProjectModal(this).load(); } });
+    this.addCommand({ id: "eln-file-inbox", name: "File the ELN inbox now (files named with an experiment code)", callback: () => { void fileInbox(this, false); } });
+    // inbox: file new arrivals by the experiment code in their name
+    this.app.workspace.onLayoutReady(() => {
+      const run = debounce(() => { if (this.settings.elnInboxAuto) void fileInbox(this, true); }, 4000, true);
+      run();
+      this.registerEvent(this.app.vault.on("create", (f) => { const d = (this.settings.elnInboxFolder || "").replace(/^\/|\/$/g, ""); if (d && f.path.startsWith(d + "/")) run(); }));
+    });
     this.addCommand({ id: "eln-step", name: "Lab book: add experimental step", checkCallback: withNote((c) => new StepModal(c, "experimental").open()) });
+    this.addCommand({
+      id: "save-structure-file", name: "Save structure file (when autosave is off)",
+      checkCallback: (checking) => {
+        const v = this.app.workspace.getActiveViewOfType(ChemFileView);
+        if (!v) return false;
+        if (!checking) void v.saveNow();
+        return true;
+      },
+    });
     this.addCommand({ id: "new-chem-file", name: "Create new .chemedit drawing file", callback: () => this.createFile() });
 
     // file view & embeds for .mol / .chemedit / .smi
@@ -163,7 +193,9 @@ export default class ChemEditPlugin extends Plugin {
     for (const ext of this.registeredEmbeds) try { reg?.unregisterExtension?.(ext); } catch { /* */ }
   }
 
-  async loadSettings() { this.settings = Object.assign({}, DEFAULT_SETTINGS, (await this.loadData()) as Partial<ChemEditSettings> | null); this.settings.labFolders = { ...(this.settings.labFolders ?? {}) }; this.settings.plan = { ...DEFAULT_SETTINGS.plan, ...(this.settings.plan ?? {}) }; }
+  async loadSettings() { this.settings = Object.assign({}, DEFAULT_SETTINGS, (await this.loadData()) as Partial<ChemEditSettings> | null); this.settings.labFolders = { ...(this.settings.labFolders ?? {}) }; this.settings.plan = { ...DEFAULT_SETTINGS.plan, ...(this.settings.plan ?? {}) };
+    // ChemDraw files (.cdxml/.cdx) are no longer saved automatically unless you choose so again
+    if ((this.settings.fileSaveRev ?? 0) < 2) { if (this.settings.fileSave === "auto") this.settings.fileSave = "notChemDraw"; this.settings.fileSaveRev = 2; await this.saveSettings(); } }
   async saveSettings() { await this.saveData(this.settings); }
   refreshAll() { /* force the current note to re-render */ this.app.workspace.getActiveViewOfType(MarkdownView)?.previewMode?.rerender(true); }
 
@@ -241,7 +273,7 @@ export default class ChemEditPlugin extends Plugin {
     const dir = folder ?? this.settings.elnFolder;
     const c = code ?? nextExperimentCode(this.app, dir, this.settings.elnPrefix || "EXP");
     const sections = this.settings.elnSections.split(",").map((x) => x.trim()).filter(Boolean);
-    return createExperimentFile(this.app, dir, c, experimentTemplate(c, isoDate(), data, sections, this.settings.elnTemplate));
+    return createExperimentFile(this.app, dir, c, experimentTemplate(c, isoDate(), data, sections, this.settings.elnTemplate), this.settings.elnFolderNotes);
   }
 
   // ------------------------------------------------------------------ editor entry points
@@ -281,11 +313,15 @@ export default class ChemEditPlugin extends Plugin {
   }
 
   /** styles.css must come from the same build as main.js; an old one hides frames, badges, full-size views… */
-  private checkStylesheet() {
+  // Obsidian adds styles.css only after onload has finished (and later still when the plugin is
+  // re-enabled), so look again a few times before warning; otherwise the warning shows on every start.
+  private checkStylesheet(tries = 0) {
     const probe = document.body.createDiv({ cls: "ce-css-probe" });
     const id = getComputedStyle(probe).getPropertyValue("--ce-css-id").trim().replace(/"/g, "");
     probe.remove();
-    if (id !== __CE_CSS_ID__) new Notice(`ChemEdit: styles.css ${id ? "does not match this main.js (it is from another build)" : "is missing"}. Copy styles.css and main.js from the same build into .obsidian/plugins/${this.manifest.id}/ and reload the plugin.`, 15000);
+    if (id === __CE_CSS_ID__) return;
+    if (tries < 6) { const t = window.setTimeout(() => this.checkStylesheet(tries + 1), 500 * (tries + 1)); this.register(() => window.clearTimeout(t)); return; }
+    new Notice(`ChemEdit: styles.css ${id ? "does not match this main.js (it is from another build)" : "is missing"}. Copy styles.css and main.js from the same build into .obsidian/plugins/${this.manifest.id}/ and reload the plugin.`, 15000);
   }
 
   /** Insert what ChemDraw (or anything else) put on the clipboard: one molecule → ```smiles, a scheme → ```cdxml. */

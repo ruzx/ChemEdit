@@ -288,3 +288,75 @@ select.st{border:0;height:30px;padding:0 10px;border-radius:999px}
 @media (max-width:760px){.spec-plot-wrap{height:52vh;min-height:260px}.seg-btn{padding:0 7px;font-size:12px}.spec-side{grid-template-columns:1fr}.nav-link{padding:5px 4px}}
 /* desktop app: a file opened from Explorer shows above the first-run welcome screen */
 body.ed-open .welcome{display:none}
+
+/* ---- dashboard, calculators, routes (labviews.ts) */
+.view-dashboard,.view-routes{max-width:1400px}
+.calc-group{margin:22px 0 8px;font-size:15px}
+.kanban{display:grid;grid-template-columns:repeat(7,minmax(150px,1fr));gap:10px;overflow-x:auto;padding-bottom:6px}
+.kanban-col{background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius);padding:8px;min-height:80px;display:flex;flex-direction:column;gap:6px}
+.kanban-head{font-weight:600;font-size:13px;padding:2px 2px 4px}
+.kanban-card{display:block;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 8px;font-size:12.5px;color:var(--ink);text-decoration:none;box-shadow:var(--shadow)}
+.kanban-card:hover{border-color:var(--accent)}
+.kanban-card.drag{opacity:.45}
+.kanban-col.over{border-color:var(--accent);background:var(--surface)}
+.kanban-card b{color:var(--accent)}
+.proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.proj-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:7px}
+.proj-name{font-weight:650;font-size:14px}
+.proj-bar{display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--surface-2)}
+.proj-bar .ok{background:#2f9e5b}.proj-bar .act{background:var(--accent)}.proj-bar .bad{background:#d9534f}
+.proj-warn{color:#b26b00}
+.proj-actions{display:flex;gap:6px}
+.calc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.calc-card{display:flex;flex-direction:column;gap:4px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;cursor:pointer;color:var(--ink);font:inherit;box-shadow:var(--shadow)}
+.calc-card:hover{border-color:var(--accent)}
+.calc-card b{font-size:13.5px}.calc-card span{font-size:12px;color:var(--muted)}
+.calc-host{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:14px}
+.routes-host{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:6px;min-height:300px}
+/* stand-in Obsidian dialogs and settings rows used by the lab tools */
+.ol-modal-container{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center}
+.ol-modal-container .modal-bg{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+.ol-modal{position:relative;background:var(--surface);color:var(--ink);border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.3);padding:18px 20px;max-width:min(720px,94vw);max-height:88vh;overflow:auto;min-width:320px}
+.ol-modal .modal-title{font-weight:650;font-size:16px;margin-bottom:10px;padding-right:26px}
+.ol-modal .modal-close-button{position:absolute;right:10px;top:8px;border:0;background:transparent;font-size:22px;color:var(--muted);cursor:pointer}
+.ol-modal .setting-item{display:flex;align-items:center;gap:12px;padding:6px 0;border-top:1px solid var(--line)}
+.ol-modal .setting-item-info{flex:1}.ol-modal .setting-item-name{font-weight:500}.ol-modal .setting-item-description{font-size:12px;color:var(--muted)}
+.ol-modal .setting-item-control{display:flex;gap:6px;align-items:center}
+.ol-modal button,.calc-host button,.routes-host button{font:inherit}
+.ol-modal button.mod-cta{background:var(--accent);color:var(--accent-ink);border:1px solid var(--accent);border-radius:6px;padding:4px 12px}
+.ol-suggest .prompt-input{width:100%;margin-bottom:8px;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:var(--ink)}
+.ol-suggest .suggestion-item{padding:6px 8px;border-radius:6px;cursor:pointer}.ol-suggest .suggestion-item:hover{background:var(--surface-2)}
+.svg-icon{vertical-align:middle}
+@media (max-width:900px){.kanban{grid-template-columns:repeat(7,170px)}}
+/* Obsidian theme variables used by the lab tools (calculators, HTE, route map) */
+:root{
+  --color-red:#d9483b;--color-red-rgb:217,72,59;--color-orange:#e07b1a;--color-orange-rgb:224,123,26;--color-yellow:#d4a72c;--color-yellow-rgb:212,167,44;
+  --color-green:#2f9e5b;--color-green-rgb:47,158,91;--color-cyan:#1aa3b0;--color-cyan-rgb:26,163,176;--color-blue:#2f64d8;--color-blue-rgb:47,100,216;
+  --color-purple:#8a55d6;--color-purple-rgb:138,85,214;--color-pink-rgb:214,70,140;--interactive-accent-rgb:47,100,216;
+  --mono-rgb-0:255,255,255;--mono-rgb-100:0,0,0;--background-secondary-alt:var(--surface-2);--background-modifier-active-hover:color-mix(in srgb,var(--accent) 15%,transparent);
+  --interactive-accent-hover:color-mix(in srgb,var(--accent) 88%,#000);--text-accent:var(--accent);--text-error:var(--bad);--text-warning:var(--mid);--text-faint:color-mix(in srgb,var(--muted) 70%,transparent);
+  --font-ui-smaller:11px;--font-ui-small:12.5px;--font-ui-medium:14px;--font-ui-large:16px;--radius-s:4px;--radius-m:8px;--radius-l:12px;--shadow-s:var(--shadow);--layer-popover:900;
+}
+.md-attach{display:block;margin:6px 0}
+.md-view img[data-name]:hover{outline:2px solid var(--accent);outline-offset:2px}
+.app-dlg:has(.ce-ann){width:min(940px,96vw)}
+.inbox-banner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:color-mix(in srgb,var(--accent) 8%,var(--surface));border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line));border-radius:var(--radius);padding:10px 14px;margin:0 0 14px}
+.qp-list{display:flex;flex-direction:column;gap:4px;max-height:60vh;overflow:auto}
+.qp-item{text-align:left;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);cursor:pointer}
+.qp-item:hover{border-color:var(--accent)}
+.si-preview{max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.view-lab{max-width:none;padding:0}
+.view-lab .lab-host{height:calc(100vh - 0px)}
+.view-lab .ce-lab{height:100vh;display:flex}
+.note-fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin:0 0 14px}
+.note-field{display:flex;flex-direction:column;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.note-edit{width:100%;min-height:60vh;font-family:ui-monospace,monospace;font-size:13px;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface);color:var(--ink)}
+
+/* context pane */
+.app-ctx{width:300px;flex:none;overflow:auto;height:100%;background:var(--surface);border-left:1px solid var(--line)}
+.app-ctx[hidden]{display:none}
+.ctx-toggle{position:absolute;right:56px;top:10px;z-index:3;border:1px solid var(--line);background:var(--bg,#fff);border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;color:inherit}
+.ctx-toggle.on{background:var(--accent,#2f6fed);color:#fff;border-color:transparent}
+.app-main{position:relative}
+@media (max-width:900px){.app-ctx{position:fixed;right:0;top:0;bottom:56px;z-index:20;box-shadow:-4px 0 18px rgba(0,0,0,.18)}}
+@media print{.app-ctx,.ctx-toggle{display:none!important}}

@@ -374,7 +374,7 @@ export class SynthesisMap {
       tx.createDiv({ cls: "ce-rm-stepid", text: `${segLabel(st.seq)}${st.idx}` });
       tx.createDiv({ cls: "ce-rm-stepsub", text: st.runs.length > 1 ? `${st.runs.length} runs` : st.runs[0]?.code ?? "" });
       if (focus) tx.createDiv({ cls: "ce-rm-stepsub is-here", text: "you are here" });
-      el.onclick = (e) => { if (this.pz.moved) return; e.stopPropagation(); this.selStep = st.id; this.selNode = null; this.stage.querySelectorAll(".is-sel").forEach((x) => (x as HTMLElement).removeClass("is-sel")); el.addClass("is-sel"); this.drawSide(); };
+      el.onclick = (e) => { if (this.pz.moved) return; e.stopPropagation(); this.selStep = st.id; this.selNode = null; this.stage.querySelectorAll(".is-sel").forEach((x) => (x as HTMLElement).removeClass("is-sel")); el.addClass("is-sel"); this.drawSide(); const top = [...st.runs].sort((a, b) => (b.yieldPct ?? -1) - (a.yieldPct ?? -1))[0]; if (top) this.plugin.app.workspace.trigger("chemedit:context", top.path); };
     }
     if (this.hl.size) stage.addClass("has-hl");
     if (this.q) this.applySearch();
