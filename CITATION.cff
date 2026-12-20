@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use ChemEdit, please cite it as below."
+title: "ChemEdit: chemical structure editor and lab notebook"
+type: software
+authors:
+  - family-names: Sitdikov
+    given-names: Ruzal
+version: 1.11.0
+license: Apache-2.0
+repository-code: "https://github.com/ruzx/ChemEdit"
+url: "https://ruzx.github.io/chemedit/"
+keywords:
+  - chemistry
+  - chemical structure editor
+  - electronic lab notebook

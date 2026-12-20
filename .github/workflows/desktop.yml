@@ -1,6 +1,7 @@
-# Builds ChemEdit for Windows, macOS and Linux.
-#   Actions tab → "Build ChemEdit" → Run workflow   → download the files from the finished run
-#   or push a tag like v1.11.0                       → also creates a draft GitHub release with the files
+# Builds ChemEdit for Windows, macOS and Linux (plus the Obsidian plugin files).
+#   Actions → "Build ChemEdit" → Run workflow  → download the files from the finished run (Artifacts)
+#   Push a tag like v1.11.0                    → also makes ONE draft release with all files.
+#                                                Publish it on the Releases page; Zenodo then archives it and gives a DOI.
 name: Build ChemEdit
 
 on:
@@ -68,9 +69,41 @@ jobs:
           name: ChemEdit-${{ matrix.name }}
           path: out/*
 
-      - name: Add to release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build:plugin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChemEdit-obsidian-plugin
+          path: |
+            main.js
+            manifest.json
+            styles.css
+
+  # one draft release with everything (only for tags)
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build, plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - run: ls -l files
+      - uses: softprops/action-gh-release@v2
         with:
           draft: true
-          files: out/*
+          name: ChemEdit ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            **Windows:** `ChemEdit-portable.exe` runs without installing; `…_x64-setup.exe` installs it and registers file types.
+            **macOS:** `.dmg` · **Linux:** `.AppImage` or `.deb` · **Web:** https://ruzx.github.io/chemedit/
+            **Obsidian plugin:** `main.js`, `manifest.json`, `styles.css` → `<vault>/.obsidian/plugins/chemedit-universal/`
+          files: files/*
