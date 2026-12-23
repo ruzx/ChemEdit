@@ -1,9 +1,9 @@
 [package]
 name = "chemedit"
-version = "1.12.0"
+version = "1.13.0"
 description = "ChemEdit — chemical structure editor (CDXML, CDX, Molfile, SDF, RXN, KET)"
 authors = ["Ruzal Sitdikov"]
-license = "MIT"
+license = "Apache-2.0"
 edition = "2021"
 
 [build-dependencies]
@@ -14,6 +14,18 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# updates from GitHub releases: the system's own TLS on Windows, so company proxies and certificates work
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+sha2 = "0.10"
+[target.'cfg(windows)'.dependencies.reqwest]
+version = "0.13"
+default-features = false
+features = ["blocking", "native-tls", "system-proxy"]
+[target.'cfg(target_os = "linux")'.dependencies.reqwest]
+version = "0.13"
+default-features = false
+features = ["blocking", "rustls", "system-proxy"]
 
 # ChemDraw's native clipboard formats (CDX binary, MDLCT) — Windows only
 [target.'cfg(windows)'.dependencies]

@@ -22,6 +22,7 @@ await esbuild.build({
   loader: { ".css": "text" },
   minify: !dev,
   sourcemap: dev,
+  define: { __APP_VERSION__: JSON.stringify(JSON.parse(readFileSync(join(here, "../package.json"), "utf8")).version) },
   legalComments: "none",
   charset: "utf8",
   logLevel: "info",

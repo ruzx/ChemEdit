@@ -1,9 +1,12 @@
 // Structure library: browse the workspace folder, thumbnails, double-click to edit, import / export.
 import { h, toast, prompt, confirmDlg, popupMenu, download, pickFiles, settings, resolveName, structSvg, type MenuItem } from "./ui";
 import { app } from "./state";
-import { join, dirname, basename, extname, stem, safeName, type Entry } from "./store";
+import { join, dirname, basename, extname, stem, safeName, isDesktop, type Entry } from "./store";
 import { isStructFile, docFromFile, serializeForExt, SAVE_FORMATS } from "./structfile";
+import { OFFICE_EXT } from "../../src/chem/office";
+import { isOffice, pickFromOffice } from "./officeview";
 import { openEditor } from "./editorview";
+import { openDialog, newDrawing, openPath, recentFiles, clearRecent } from "./desktop";
 import { addSyncButton, storageTip } from "./storeui";
 import { parseAny, docToSmiles, computeProperties, substructureMatch, looksLikeSmiles } from "../../src/chem/index";
 import type { ChemDoc } from "../../src/chem/model";
@@ -39,7 +42,7 @@ async function thumbFor(e: Entry): Promise<Thumb> {
   return t;
 }
 
-const SPEC_EXT = ["nmr", "jdx", "dx", "jcamp", "spc"];
+export const SPEC_EXT = ["nmr", "jdx", "dx", "jcamp", "spc", "mnova", "nmredata"];
 const isSpecFile = (n: string) => SPEC_EXT.includes(extname(n));
 
 export async function libraryView(root: HTMLElement, dir: string) {
@@ -60,9 +63,15 @@ export async function libraryView(root: HTMLElement, dir: string) {
 
   const btn = (label: string, title: string, fn: (e: MouseEvent) => void, cls = "btn") => { const b = h("button", { class: cls, title, onclick: fn }, label); tools.append(b); return b; };
   btn("＋ New structure", "Draw a new structure", () => newStructure(), "btn primary");
+  if (isDesktop()) btn("Open file…", "Open structure files from anywhere on this computer (Ctrl+O)", (e) => {
+    const rec = recentFiles();
+    if (!rec.length) { void openDialog(); return; }
+    popupMenu(e.currentTarget as HTMLElement, [{ label: "Choose a file…", hint: "Ctrl+O", action: () => void openDialog() }, { label: "New drawing, saved anywhere", hint: "Ctrl+N", action: () => void newDrawing() }, { sep: true },
+      ...rec.map((p) => ({ label: p.split(/[\\/]/).pop(), hint: p.length > 60 ? "…" + p.slice(-58) : p, action: () => void openPath(p) })), { sep: true }, { label: "Clear this list", action: clearRecent }]);
+  });
   btn("From SMILES / name", "Create from a SMILES string or a name", () => fromText());
   btn("New folder", "Create a sub-folder", () => newFolder());
-  btn("Import files", "Copy structure files into this folder", () => importFiles());
+  btn("Import files", "Copy structure files into this folder, or take ChemDraw drawings out of a Word, PowerPoint or Excel file", () => importFiles());
   btn("Substructure search", "Draw a query; only matching structures stay", () => subSearch());
   btn("⟳", "Refresh", () => load(), "btn ghost");
   addSyncButton(tools);
@@ -194,12 +203,17 @@ export async function libraryView(root: HTMLElement, dir: string) {
   }
 
   async function importFiles() {
-    const files = await pickFiles(".mol,.mdl,.sdf,.sd,.rxn,.cdxml,.ket,.smi,.smiles,.chemedit,.svg,.txt");
+    const files = await pickFiles(".mol,.mdl,.sdf,.sd,.rxn,.cdxml,.ket,.smi,.smiles,.chemedit,.svg,.txt," + OFFICE_EXT.map((x) => "." + x).join(","));
     if (files.length) await writeFiles(files);
   }
   async function writeFiles(files: File[]) {
     let n = 0;
     for (const f of files) {
+      if (isOffice(f.name)) {
+        try { await pickFromOffice(new Uint8Array(await f.arrayBuffer()), f.name, dir, async (doc, name) => { await openEditor(doc, { file: { path: "", dir, name } }); }); }
+        catch (e) { toast(`Could not open ${f.name}: ${e instanceof Error ? e.message : String(e)}`, "err", 5000); }
+        continue;
+      }
       let name = safeName(f.name);
       if (await app.store.exists(join(dir, name))) {
         if (!(await confirmDlg(`“${name}” already exists here. Replace it?`, "Replace", true))) continue;

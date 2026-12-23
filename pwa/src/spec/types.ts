@@ -32,6 +32,8 @@ export interface ChemSpecSettings {
     defaultNmrRangeMax: number;
     defaultNmrRangeMin: number;
     peakSensitivity: number;
+    /** folders searched for the raw Bruker data behind a .mnova document (one per line) */
+    nmrDataFolders: string;
     predictField: number;
 }
 
@@ -40,7 +42,7 @@ export const DEFAULT_SPEC_SETTINGS: ChemSpecSettings = {
     lineWidth: 1.1, numTicks: 10, peakDecimals: 2, showPeakLabels: true, showIntegrals: true, showMultiplets: true, showGrid: false, showLegend: true,
     pdataSubpath: 'pdata/1', brukerPreferFid: false, defaultLB: 0.3, defaultZF: 2,
     hotkeyPan: 'p', hotkeyZoom: 'z', hotkeyIntegrate: 'i', hotkeyMultiplet: 'm', hotkeyPeak: 'k',
-    defaultNmrRangeMax: 12, defaultNmrRangeMin: -1, peakSensitivity: 8, predictField: 400,
+    defaultNmrRangeMax: 12, defaultNmrRangeMin: -1, peakSensitivity: 8, nmrDataFolders: '', predictField: 400,
 };
 
 /** Raw complex time-domain data (Bruker / Varian FID). */
@@ -74,6 +76,8 @@ export interface Spectrum {
     meta: [string, string][];
     cycleBreaks?: number[];
     channels?: { name: string; y: Float64Array }[];
+    /** results stored in the file by other programs (applied when the document is created) */
+    attached?: { integrals?: [number, number, number][]; nmrkit?: string };
 }
 
 export interface ProcParams {
@@ -127,6 +131,8 @@ export interface SpecDoc {
     px: Float64Array;
     py: Float64Array;
     yMaxAbs: number;
+    /** height that fills the plot: the tallest line that is not solvent or water */
+    yDisp: number;
     cache: DocCache;
 }
 
@@ -145,8 +151,23 @@ export const SOLVENTS: SolventRef[] = [
     { name: 'Toluene-d₈', aliases: ['tol', 'toluene'], h: [2.08], c: [20.43] },
     { name: 'Pyridine-d₅', aliases: ['pyr', 'pyridine'], h: [8.74], c: [150.35] },
     { name: 'TMS', aliases: ['tms'], h: [0], c: [0] },
+    { name: 'DMF-d₇', aliases: ['dmf'], h: [8.03, 2.92, 2.75], c: [163.15, 34.89, 29.76] },
 ];
 
 export const KIND_LABEL: Record<SpecKind, string> = {
     NMR: 'NMR', IR: 'IR', RAMAN: 'Raman', UVVIS: 'UV-Vis', MS: 'MS', XRD: 'XRD', CV: 'CV', CHROM: 'LC/GC', XY: 'XY',
 };
+
+/** Residual water, ¹H (Fulmer et al., Organometallics 2010, 29, 2176). */
+export const WATER: Record<string, number> = { 'CDCl₃': 1.56, 'DMSO-d₆': 3.33, 'CD₃OD': 4.87, 'CD₃CN': 2.13, 'Acetone-d₆': 2.84, 'C₆D₆': 0.40, 'CD₂Cl₂': 1.52, 'THF-d₈': 2.46, 'Toluene-d₈': 0.43, 'Pyridine-d₅': 4.96, 'D₂O': 4.79, 'DMF-d₇': 3.49 };
+
+export function solventByName(name: string | undefined): SolventRef | undefined {
+    const n = (name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    return n ? SOLVENTS.find((q) => q.name !== 'TMS' && q.aliases.some((a) => n.includes(a.replace(/[^a-z0-9]/g, '')))) : undefined;
+}
+
+/** "¹H · 400 MHz · CDCl₃" for headings and lists. */
+export function nmrLabel(s: Spectrum, withField = true): string {
+    const nuc = (s.nucleus || '').replace(/^\d+/, (n) => [...n].map((c) => '⁰¹²³⁴⁵⁶⁷⁸⁹'[+c]).join(''));
+    return [nuc, withField && s.sf ? `${s.sf.toFixed(0)} MHz` : '', solventByName(s.solvent)?.name || s.solvent || ''].filter((q) => q).join(' · ');
+}

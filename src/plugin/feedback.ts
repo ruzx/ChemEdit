@@ -3,6 +3,7 @@
 
 import * as OB from "obsidian";
 import { App, Modal, Notice, Setting } from "obsidian";
+import { REPORT_KINDS as KINDS, reportTitle, issueUrl, type ReportKind as Kind } from "../chem/report";
 
 const PLAT = OB.Platform as unknown as Record<string, boolean | undefined>;
 
@@ -33,10 +34,10 @@ export function captureErrors(): () => void {
 }
 
 /** What the feedback modal needs from the plugin object (both versions provide it). */
-export interface FeedbackHost { app: App; manifest: { id: string; version: string; name?: string }; settings: object; repoUrl?: string }
+export interface FeedbackHost { app: App; manifest: { id: string; version: string; name?: string }; settings: object; repoUrl?: string;
+  /** a host with its own report window (the desktop / web app) */
+  reportProblem?: () => void }
 const DEFAULT_REPO = "https://github.com/ruzx/obsidian-chemedit";
-const KINDS = { bug: "Bug", suggestion: "Suggestion", question: "Question" } as const;
-type Kind = keyof typeof KINDS;
 
 function systemInfo(p: FeedbackHost): string {
   const s = p.settings as Record<string, unknown>;
@@ -54,22 +55,12 @@ function systemInfo(p: FeedbackHost): string {
 }
 
 export function buildReport(p: FeedbackHost, kind: Kind, text: string, withInfo: boolean): { title: string; body: string } {
-  const first = text.trim().split(/\r?\n/)[0] ?? "";
-  const title = `[${KINDS[kind]}] ${first.slice(0, 80) || "(no title)"}`;
+  const title = reportTitle(kind, text);
   const body = text.trim() + (withInfo ? "\n\n---\n" + systemInfo(p) : "");
   return { title, body };
 }
 
-/** Prefilled “new issue” URL; the body is cut so that the whole URL stays below 7000 characters. */
-export function issueUrl(repo: string, title: string, body: string): { url: string; truncated: boolean } {
-  const base = `${repo.replace(/\/$/, "")}/issues/new?title=${encodeURIComponent(title)}&body=`;
-  const max = 7000 - base.length;
-  let b = body, truncated = false;
-  const note = "\n\n[…truncated — full text was copied to the clipboard]";
-  while (encodeURIComponent(b).length > max && b.length > 20) { b = b.slice(0, Math.floor(b.length * 0.9)); truncated = true; }
-  if (truncated) { while (encodeURIComponent(b + note).length > max && b.length > 20) b = b.slice(0, b.length - 20); b += note; }
-  return { url: base + encodeURIComponent(b), truncated };
-}
+export { issueUrl };
 
 export class FeedbackModal extends Modal {
   private kind: Kind = "bug";
@@ -113,4 +104,4 @@ export class FeedbackModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
-export function openFeedback(plugin: FeedbackHost, preset?: { kind?: Kind; text?: string }) { new FeedbackModal(plugin, preset).open(); }
+export function openFeedback(plugin: FeedbackHost, preset?: { kind?: Kind; text?: string }) { if (plugin.reportProblem) plugin.reportProblem(); else new FeedbackModal(plugin, preset).open(); }

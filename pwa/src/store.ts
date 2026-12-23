@@ -58,6 +58,8 @@ async function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectS
 }
 export const kvGet = <T = any>(k: string) => tx<T>("kv", "readonly", (s) => s.get(k) as IDBRequest<T>);
 export const kvSet = (k: string, v: any) => tx("kv", "readwrite", (s) => { s.put(v, k); });
+/** Names of everything in the key-value store. */
+export const kvKeys = () => tx<IDBValidKey[]>("kv", "readonly", (s) => s.getAllKeys() as IDBRequest<IDBValidKey[]>).then((k) => k.map(String));
 export const kvDel = (k: string) => tx("kv", "readwrite", (s) => { s.delete(k); });
 
 // ---------------------------------------------------------------- folder store

@@ -1,8 +1,10 @@
-# ChemEdit for Obsidian (ChemEdit Universal) — v1.12.0
+# ChemEdit for Obsidian (ChemEdit Universal) — v1.13.0
 
 A lightweight chemical structure editor for Obsidian with **zero runtime dependencies**. No Ketcher, no OpenChemLib, no iframes, no WASM.
 
-![ChemEdit for Obsidian: lab notebook, search, substructure search, route map, synthesis plan and NMR prediction](chemedit-demo.gif)
+![ChemEdit: drawing a structure, opening ChemDraw drawings from PowerPoint, lining up a scheme, lab notebook, route map and NMR prediction](chemedit-demo.gif)
+
+*Recorded in the desktop and web app with example data; the editor, notebook and route map are the same in Obsidian.*
 
 | | ChemEdit 1.x (Ketcher) | ChemEdit 2.0 |
 |---|---|---|
@@ -13,6 +15,13 @@ A lightweight chemical structure editor for Obsidian with **zero runtime depende
 Everything is written from scratch in TypeScript: SMILES/Molfile I/O, aromatic kekulisation, ring perception, 2D layout, stereo, rendering and the editor.
 
 ---
+
+## 1.13.0
+
+- **CDX files** keep arrows, colours, text styles, boxes and highlights, as CDXML files do.
+- Labels that ChemDraw stored as nicknames (Cl, H, Pd, MeO, MeO2S …) count in the formula and mass.
+- Saved CDXML keeps group labels (Boc, OMe, Ph) as labels.
+- **Check drawing** in the editor's status bar: too many bonds, unjoined overlapping atoms, forgotten wedges, charge balance, compound numbers.
 
 ## 1.12.0 — faithful CDXML display
 

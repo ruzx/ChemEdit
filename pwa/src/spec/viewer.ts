@@ -255,7 +255,7 @@ export class Viewer {
         const x = this.doc.px, y = this.doc.py;
         let i0 = indexOf(x, this.view.x0), i1 = indexOf(x, this.view.x1); if (i0 > i1) [i0, i1] = [i1, i0];
         const [mn, mx] = range(y, i0, i1);
-        if (isNMR(this.doc)) { this.view.ys = (this.doc.yMaxAbs / Math.max(Math.abs(mx), 1e-30)); this.view.yOff = 0; }
+        if (isNMR(this.doc)) { this.view.ys = (this.doc.yDisp / Math.max(Math.abs(mx), 1e-30)); this.view.yOff = 0; }
         else { const pad = (mx - mn) * 0.06 || 1; this.view.yMin = mn - pad; this.view.yMax = mx + pad; }
         this.touched('view');
     }

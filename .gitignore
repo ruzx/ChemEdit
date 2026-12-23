@@ -141,8 +141,20 @@ addon/dist/
 main.js
 styles.css
 test/.engine.test.js
+test/.engine.test.css
 pwa/app/
 arcade/app/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
 workflows-to-move/README.md
+
+# Your own chemistry never belongs in this public repository. To add an example on purpose: git add -f <file>
+private/
+*.cdx
+*.cdxml
+*.mnova
+*.jdx
+*.dx
+*.docx
+*.pptx
+!test/cdxml-roundtrip-sample.cdxml

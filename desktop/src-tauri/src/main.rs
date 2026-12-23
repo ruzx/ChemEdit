@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod update;
+
 use std::sync::Mutex;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow, WindowEvent};
@@ -192,45 +194,158 @@ fn write_atomic(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
 }
 
 #[tauri::command]
-async fn pick_open(app: AppHandle, exts: Vec<String>) -> Option<String> {
+async fn pick_open(app: AppHandle, exts: Vec<String>) -> Vec<String> {
     let refs: Vec<&str> = exts.iter().map(String::as_str).collect();
     app.dialog()
         .file()
         .set_title("Open structure")
         .add_filter("Chemical structures", &refs)
         .add_filter("All files", &["*"])
-        .blocking_pick_file()
-        .and_then(|f| f.into_path().ok())
+        .blocking_pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|f| f.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned())
+        .collect()
 }
 
+/// Save dialog. `filters` are (label, extension) pairs, the default one first. A name typed without one of these
+/// extensions gets the default one.
 #[tauri::command]
-async fn pick_save(app: AppHandle, default_name: String, ext: String, label: String) -> Option<String> {
-    let path = app
-        .dialog()
-        .file()
-        .set_title("Save as")
-        .set_file_name(&default_name)
-        .add_filter(label, &[ext.as_str()])
-        .blocking_save_file()
-        .and_then(|f| f.into_path().ok())?;
-    // make sure the chosen format's extension is there (some dialogs drop it)
-    let mut p = path.to_string_lossy().into_owned();
-    if !p.to_lowercase().ends_with(&format!(".{}", ext.to_lowercase())) {
-        p.push('.');
-        p.push_str(&ext);
+async fn pick_save(app: AppHandle, default_name: String, dir: Option<String>, filters: Vec<(String, String)>) -> Option<String> {
+    let first = filters.first()?.1.clone();
+    let mut dlg = app.dialog().file().set_title("Save as").set_file_name(&default_name);
+    if let Some(d) = dir.filter(|d| !d.is_empty()) {
+        dlg = dlg.set_directory(d);
     }
-    Some(p)
+    for (label, ext) in &filters {
+        dlg = dlg.add_filter(label, &[ext.as_str()]);
+    }
+    let path = dlg.blocking_save_file().and_then(|f| f.into_path().ok())?;
+    let has = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .is_some_and(|e| filters.iter().any(|(_, x)| x.eq_ignore_ascii_case(&e)));
+    if has || first.is_empty() {
+        return Some(path.to_string_lossy().into_owned());
+    }
+    let full = format!("{}.{first}", path.to_string_lossy());
+    // the dialog asked about replacing the name as typed, not about this one
+    if std::path::Path::new(&full).exists() {
+        let name = std::path::Path::new(&full).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let ok = app
+            .dialog()
+            .message(format!("{name} already exists. Replace it?"))
+            .title("Save as")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .blocking_show();
+        if !ok {
+            return None;
+        }
+    }
+    Some(full)
 }
 
+/// When the file was last changed (ms since 1970); None if it does not exist.
 #[tauri::command]
-async fn confirm(app: AppHandle, message: String) -> bool {
-    app.dialog()
-        .message(message)
-        .title("ChemEdit")
-        .kind(MessageDialogKind::Warning)
-        .buttons(MessageDialogButtons::OkCancel)
-        .blocking_show()
+async fn file_mtime(path: String) -> Option<f64> {
+    std::fs::metadata(&path).ok().map(|md| entry_of(String::new(), &md).mtime)
+}
+
+// ---------------------------------------------------------------- earlier versions, error log, web links
+
+const KEEP_BACKUPS: usize = 100;
+
+/// Copy a file as it is on disk into the app's own "backups" folder, before it is overwritten for the first time.
+/// `stamp` (local time, from the page) goes into the name; only the newest KEEP_BACKUPS copies are kept.
+#[tauri::command]
+async fn backup_file(app: AppHandle, path: String, stamp: String) -> Result<(), String> {
+    let src = std::path::Path::new(&path);
+    if !src.is_file() {
+        return Ok(());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("backups");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp: String = stamp.chars().filter(|c| c.is_ascii_digit() || *c == '-' || *c == ' ').take(32).collect();
+    let stem = src.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = src.extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+    // read + write, not copy: the copy's own time says when it was made, which the clean-up goes by
+    let data = std::fs::read(src).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(format!("{stem} {stamp}{ext}")), data).map_err(|e| e.to_string())?;
+    let mut old: Vec<(std::time::SystemTime, std::path::PathBuf)> = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .filter_map(|e| {
+            let md = e.metadata().ok()?;
+            (md.is_file()).then_some((md.modified().ok()?, e.path()))
+        })
+        .collect();
+    old.sort();
+    for (_, p) in old.iter().take(old.len().saturating_sub(KEEP_BACKUPS)) {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(())
+}
+
+/// Append an unexpected error to errors.log in the app's log folder (kept small: one older file, half a megabyte each).
+#[tauri::command]
+async fn log_error(app: AppHandle, text: String) -> Result<(), String> {
+    use std::io::Write;
+    let dir = app.path().app_log_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join("errors.log");
+    if std::fs::metadata(&file).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(&file, dir.join("errors.old.log"));
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&file).map_err(|e| e.to_string())?;
+    writeln!(f, "{text}\n").map_err(|e| e.to_string())
+}
+
+/// Show one of the app's own folders in Explorer / Finder.
+#[tauri::command]
+async fn open_app_folder(app: AppHandle, which: String) -> Result<(), String> {
+    let dir = match which.as_str() {
+        "logs" => app.path().app_log_dir(),
+        "backups" => app.path().app_data_dir().map(|d| d.join("backups")),
+        _ => return Err("unknown folder".into()),
+    }
+    .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    system_open(dir.as_os_str())
+}
+
+/// Hand a web or mail address to the system's browser. Anything else is refused, so a link in a note cannot start a program.
+#[tauri::command]
+async fn open_url(url: String) -> Result<(), String> {
+    if !is_web_address(&url) {
+        return Err("not a web address".into());
+    }
+    #[cfg(target_os = "windows")]
+    return std::process::Command::new("rundll32")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(&url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string());
+    #[cfg(not(target_os = "windows"))]
+    system_open(std::ffi::OsStr::new(&url))
+}
+
+fn is_web_address(url: &str) -> bool {
+    let l = url.to_ascii_lowercase();
+    (l.starts_with("https://") || l.starts_with("http://") || l.starts_with("mailto:"))
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '<' | '>' | '`'))
+}
+
+fn system_open(what: &std::ffi::OsStr) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let prog = "explorer";
+    #[cfg(target_os = "macos")]
+    let prog = "open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let prog = "xdg-open";
+    std::process::Command::new(prog).arg(what).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -309,7 +424,13 @@ fn main() {
             pick_folder,
             pick_open,
             pick_save,
-            confirm,
+            file_mtime,
+            backup_file,
+            log_error,
+            open_app_folder,
+            open_url,
+            update::update_check,
+            update::update_install,
             set_title,
             startup_paths,
             startup_folder,
@@ -346,4 +467,26 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        assert!(is_web_address("https://github.com/ruzx/ChemEdit/issues/new?title=a%20b"));
+        assert!(is_web_address("mailto:someone@example.org"));
+        for bad in ["file:///C:/Windows/System32/calc.exe", "C:\\Windows\\calc.exe", "javascript:alert(1)", "https://a b", "https://a\"b", "ms-settings:", ""] {
+            assert!(!is_web_address(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn library_paths_stay_inside() {
+        assert!(inside("/lib", "ELN/EXP-001.md").is_ok());
+        for bad in ["../x", "a/../../x", "C:/x", "./x"] {
+            assert!(inside("/lib", bad).is_err(), "{bad}");
+        }
+    }
 }

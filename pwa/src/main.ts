@@ -2,19 +2,21 @@
 import "./style";
 import { h, toast, settings, saveSettings, applyTheme, confirmDlg, download, pickFiles, closeMenu } from "./ui";
 import { app } from "./state";
-import { initDesktop } from "./desktop";
-import { DiskSource } from "./spec/source";
+import { initDesktop, offerRecovery, openDialog, newDrawing, openPath, recentFiles } from "./desktop";
+import { VERSION, REPO, watchErrors, reportProblem, checkRelease, openLink } from "./report";
+import { openPalette, type Command } from "./palette";
+import { DiskSource, type DiskApi } from "./spec/source";
 import { tauri, isDesktop, BrowserStore, FolderStore, fsAccessSupported, pickFolder, restoreFolder, regrant, importBackup, copyAll, kvDel, kvGet, kvSet, syncStores, join, basename, type Store } from "./store";
 import { cachedExperiments, listExperiments, loadExperiment, saveExperiment, insertIntoSection, mediaDirFor, moveExperimentsToFolders } from "./elnfile";
 import { docToMolfile, parseAny } from "../../src/chem/index";
 import { prompt, dialog, popupMenu, resolveName } from "./ui";
-import { libraryView } from "./library";
-import { elnListView, experimentView } from "./elnview";
-import { SAVE_FORMATS, docFromFile, serializeForExt } from "./structfile";
-import { editorOpen, openEditor } from "./editorview";
+import { libraryView, SPEC_EXT } from "./library";
+import { elnListView, experimentView, createExperiment } from "./elnview";
+import { SAVE_FORMATS, docFromFile, serializeForExt, isStructFile } from "./structfile";
+import { editorOpen, openEditor, closeEditor, editorCommands } from "./editorview";
 import { dashboardView } from "./dashview";
 
-const VERSION = "1.0.0";
+watchErrors();
 const main = h("main", { class: "app-main" });
 const nav = h("nav", { class: "app-nav" });
 /** right-hand context pane (structure, shelf, route neighbours); opened with the button at the top right */
@@ -50,7 +52,10 @@ function shell() {
     navLink("#/tools", "tools", "Calculators"),
     navLink("#/spectra", "spectra", "Spectra"),
     navLink("#/settings", "settings", "Settings"),
-    h("div", { class: "spacer" }), storeBadge);
+    h("div", { class: "spacer" }),
+    h("button", { class: "nav-mini", title: "Find a command, file or experiment (Ctrl+K)", onclick: () => palette() }, h("span", {}, "Search"), h("kbd", {}, "Ctrl K")),
+    h("button", { class: "nav-mini", title: "Report a problem or make a suggestion", onclick: () => void reportProblem() }, h("span", {}, "Report a problem")),
+    storeBadge);
   (nav as any).__badge = storeBadge;
   document.body.append(nav, main, ctxPane);
 }
@@ -93,6 +98,62 @@ async function route() {
 app.go = (r: string) => { if (location.hash === r) route(); else location.hash = r; };
 app.refresh = () => route();
 app.sync = () => runSync();
+app.report = () => void reportProblem();
+
+// ---------------------------------------------------------------- command search (Ctrl+K)
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+function palette() {
+  const go = (label: string, r: string): Command => ({ group: "Go to", label, run: () => app.go(r) });
+  const drawing = editorOpen();
+  // a page can only be shown once the editor is closed (which asks about unsaved changes)
+  const away = (c: Command): Command => (drawing ? { ...c, run: () => void closeEditor().then((ok) => { if (ok) c.run(); }) } : c);
+  const cmds: Command[] = [
+    ...(drawing ? editorCommands() : []),
+    ...(isDesktop() ? [
+      { group: "File", label: "New drawing", hint: "Ctrl+N", keywords: "structure draw", run: () => void newDrawing() },
+      { group: "File", label: "Open file…", hint: "Ctrl+O", keywords: "cdxml cdx mol word powerpoint excel docx pptx", run: () => void openDialog() },
+      ...recentFiles().map((p) => ({ group: "Recent", label: baseName(p), keywords: p, run: () => void openPath(p) })),
+    ] : []),
+    ...[go("Dashboard", "#/dashboard"), go("Structures", "#/library"), go("Lab notebook", "#/eln"), go("Lab", "#/lab"), go("Routes", "#/routes"), go("Calculators", "#/tools"), go("Spectra", "#/spectra"), go("Settings", "#/settings"),
+      { group: "Create", label: "New experiment", keywords: "eln notebook reaction", run: () => void createExperiment({}) },
+      { group: "Create", label: "New structure in the library", keywords: "draw molecule", run: () => void openEditor(null, { file: { path: "", dir: "" } }).then(() => route()) },
+    ].map(away),
+    { group: "Help", label: "Report a problem or suggestion", keywords: "feedback bug issue idea", run: () => void reportProblem() },
+    { group: "Help", label: "Check for a newer version", keywords: "update release", run: () => void checkRelease() },
+    { group: "Help", label: "User guide", keywords: "manual documentation", run: () => void openLink(REPO + "/blob/main/docs/user-guide.md") },
+    ...(isDesktop() ? [
+      { group: "Help", label: "Show earlier versions of saved files", keywords: "backup restore undo", run: () => showFolder("backups") },
+      { group: "Help", label: "Show the error log", run: () => showFolder("logs") },
+    ] : []),
+  ];
+  openPalette(cmds, paletteFiles().then((l) => l.map(away)));
+}
+const showFolder = (which: string) => void tauri()!.invoke("open_app_folder", { which }).catch((e) => toast(String(e), "err"));
+/** Experiments and library files (three folders deep at most) for the command search. */
+async function paletteFiles(): Promise<Command[]> {
+  if (!app.store) return [];
+  const exps = (await cachedExperiments().catch(() => [])).map((f): Command => ({ group: "Experiment", label: [f.data.code ?? basename(f.path), f.data.title].filter(Boolean).join(" "), run: () => app.go("#/eln/" + encodeURIComponent(f.path)) }));
+  const files: Command[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    for (const e of await app.store.list(dir).catch(() => [])) {
+      if (files.length >= 2000) return;
+      if (e.kind === "dir") { if (depth < 3) await walk(e.path, depth + 1); }
+      else if (isStructFile(e.name)) files.push({ group: "Structure", label: e.name, hint: dir, run: () => void app.store.read(e.path).then(async (t) => {
+        const doc = docFromFile(t, e.name.split(".").pop() ?? "");
+        if (!doc) { toast(e.name + " has no editable structure", "err"); return; }
+        await openEditor(doc, { file: { path: e.path, dir } }); route();
+      }).catch((er) => toast("Could not open " + e.name + ": " + String(er?.message ?? er), "err")) });
+      else if (SPEC_EXT.includes(e.name.toLowerCase().split(".").pop() ?? "")) files.push({ group: "Spectrum", label: e.name, hint: dir, run: () => app.go("#/spectra/" + encodeURIComponent(e.path)) });
+    }
+  };
+  await walk("", 0);
+  return [...exps, ...files];
+}
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
+  if (!app.store || document.querySelector(".app-dlg-back, .welcome")) return;
+  e.preventDefault(); e.stopPropagation(); palette();
+}, true);
 
 /** Shown instead of a page when the browser wants a tap before ChemEdit may open the folder again. */
 function reconnectCard() {
@@ -163,6 +224,11 @@ async function spectraView(root: HTMLElement, sub: string) {
   root.replaceChildren();
   await mod.mount(root, spectraHost, sub);
 }
+/** Read-only access to folders on disk (desktop app). */
+const diskApi: DiskApi = {
+  list: (root, rel) => tauri()!.invoke<Array<{ name: string; dir: boolean }>>("fs_list", { root, rel, stat: false }),
+  read: async (root, rel) => { const v = await tauri()!.invoke<ArrayBuffer | number[]>("fs_read", { root, rel }); return new Uint8Array(v as ArrayBuffer); },
+};
 const spectraHost = {
   store: () => app.store,
   h, toast, prompt, dialog, popupMenu, download, pickFiles,
@@ -173,12 +239,10 @@ const spectraHost = {
     if (!dir) return null;
     const m = /^(.*)[\\/]([^\\/]+)[\\/]?$/.exec(dir);
     if (!m) return null;
-    const api = {
-      list: (root: string, rel: string) => core.invoke<Array<{ name: string; dir: boolean }>>("fs_list", { root, rel, stat: false }),
-      read: async (root: string, rel: string) => { const v = await core.invoke<ArrayBuffer | number[]>("fs_read", { root, rel }); return v instanceof ArrayBuffer ? new Uint8Array(v) : new Uint8Array(v); },
-    };
-    return new DiskSource(api, m[1] || m[0].slice(0, 3), m[2]);
+    return new DiskSource(diskApi, m[1] || m[0].slice(0, 3), m[2]);
   } : undefined,
+  disk: isDesktop() ? diskApi : undefined,
+  kvGet, kvSet,
   go: (r: string) => app.go(r),
   resolveName,
   toMolfile: (data: string) => { try { return docToMolfile(parseAny(data)); } catch { return null; } },
@@ -269,24 +333,33 @@ function settingsView(root: HTMLElement) {
   const sens = h("input", { class: "inp", type: "number", min: 3, max: 30, step: 1, value: String(sp.peakSensitivity ?? 8), onchange: () => setSp({ peakSensitivity: Math.max(3, Math.min(30, +sens.value || 8)) }) });
   const paper = h("input", { type: "checkbox", checked: sp.plotStyle === "paper", onchange: () => setSp({ plotStyle: paper.checked ? "paper" : "auto" }) });
   const fid = h("input", { type: "checkbox", checked: !!sp.brukerPreferFid, onchange: () => setSp({ brukerPreferFid: fid.checked }) });
+  const rawDirs = h("input", { class: "inp", value: sp.nmrDataFolders ?? "", placeholder: "D:\\NMR; \\\\server\\nmr", onchange: () => setSp({ nmrDataFolders: rawDirs.value.trim() }) });
   root.append(sec("Spectra",
     row("Field for predicted spectra", field, "¹H frequency used when you predict an NMR spectrum from a structure (¹³C uses a quarter of it)."),
     row("Peak picking sensitivity", sens, "Threshold in multiples of the noise level — lower finds more (smaller) peaks."),
     row("White “paper” plots", paper, "Always draw spectra black on white, also in dark mode. Exports are always paper style."),
+    isDesktop() ? row("Folders with raw NMR data", rawDirs, "A .mnova file is drawn from the original Bruker data. ChemEdit looks next to the file, at the place recorded in it, and in these folders (separate several with ;). Network folders are only opened when listed here.") : "",
     row("Process Bruker data from the FID", fid, "Off: use TopSpin’s processed spectrum (1r/1i) when present. On: Fourier-transform the raw FID here (LB / zero filling adjustable).")));
 
   // app
   const appBtns = h("div", { class: "row wrap" });
   if (installEvt) appBtns.append(h("button", { class: "btn primary", onclick: async () => { installEvt.prompt(); await installEvt.userChoice; installEvt = null; route(); } }, "Install as an app"));
-  appBtns.append(h("button", { class: "btn", onclick: async () => {
+  if (isDesktop()) appBtns.append(h("button", { class: "btn", onclick: () => void checkRelease() }, "Check for a newer version"));
+  else appBtns.append(h("button", { class: "btn", onclick: async () => {
     const regs = await navigator.serviceWorker?.getRegistrations?.() ?? [];
     for (const r of regs) await r.update();
     toast("Checked for updates — reload to apply", "ok");
   } }, "Check for updates"));
+  appBtns.append(h("button", { class: "btn", onclick: () => void reportProblem() }, "Report a problem…"));
+  if (isDesktop()) appBtns.append(
+    h("button", { class: "btn", title: "Copies of files on disk as they were before ChemEdit first overwrote them (the newest 100)", onclick: () => showFolder("backups") }, "Earlier versions of files"),
+    h("button", { class: "btn", onclick: () => showFolder("logs") }, "Error log"));
+  const upd = h("input", { type: "checkbox", checked: s.updateCheck, onchange: () => saveSettings({ updateCheck: upd.checked }) });
   const standalone = isDesktop() || matchMedia("(display-mode: standalone)").matches;
   root.append(sec("App",
-    h("p", {}, standalone ? "Running as an installed app. " : "", `ChemEdit PWA ${VERSION} · a free educational tool for teaching and learning chemistry · works fully offline once loaded · no account, no server — your data never leaves this device.`),
+    h("p", {}, standalone ? "Running as an installed app. " : "", `ChemEdit ${VERSION} · a free educational tool for teaching and learning chemistry · works fully offline once loaded · no account, no server — your files never leave this device (only a name you look up online is sent, to OPSIN or PubChem).`),
     !standalone && !installEvt ? h("p", { class: "muted small" }, "To install: in Chrome/Edge use the install icon in the address bar; on iPhone/iPad use Share → Add to Home Screen; on Android use ⋮ → Install app.") : "",
+    isDesktop() ? row("Look for updates once a day", upd, "Asks GitHub which version is the newest. Nothing about you or your files is sent, and nothing is installed without your click.") : "",
     appBtns));
 }
 
@@ -454,6 +527,7 @@ if (lq?.setConsumer) lq.setConsumer(async (params: any) => {
   version: VERSION, app,
   useFolderHandle: (hnd: any) => { document.querySelector(".welcome")?.remove(); kvSet("folder", hnd).catch(() => {}); localStorage.setItem("ce.storage", "folder"); app.store = new FolderStore(hnd); if (!nav.childElementCount) shell(); updateBadge(); route(); },
 };
-boot();
+const booted = boot();
 // desktop app: files opened from Explorer/Finder open straight away, even before a library folder is chosen
 void initDesktop();
+void booted.then(() => offerRecovery()).then(() => setTimeout(() => void checkRelease(true), 3000));

@@ -1,6 +1,6 @@
 {
   "name": "chemedit",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "description": "ChemEdit: chemical structure editor and lab notebook — Obsidian plugin, web app (PWA), desktop app, Google Docs add-on and ChemGame",
   "private": true,
   "author": "Ruzal Sitdikov",

@@ -2,8 +2,9 @@
 //  ChemSpec – numerical processing (FFT, phasing, baseline,
 //  peak picking, integration, multiplet analysis)
 // ─────────────────────────────────────────────────────────────
-import { FidData, Multiplet, SpecDoc } from './types';
+import { FidData, Multiplet, SpecDoc, WATER, solventByName } from './types';
 
+// ── helpers ──────────────────────────────────────────────────
 export const nextPow2 = (n: number) => { let p = 1; while (p < n) p <<= 1; return p; };
 
 /** Index of the sample closest to v. Works for increasing or decreasing arrays. */
@@ -68,12 +69,14 @@ export function fidToSpectrum(fid: FidData, lb: number, zf: number) {
         const w = lb ? Math.exp(-Math.PI * lb * t) : 1;
         re[i] = fid.re[i] * w; im[i] = sgn * fid.im[i] * w;
     }
+    // first point of the true FID gets half weight (removes DC offset)
     const fp = Math.round(fid.grpdly);
     if (fp < np) { re[fp] *= 0.5; im[fp] *= 0.5; }
     fft(re, im);
+    // fftshift + remove digital-filter delay (linear phase) + reverse → high freq first
     const R = new Float64Array(n), I = new Float64Array(n);
     for (let k = 0; k < n; k++) {
-        const src = (k + n / 2) % n;
+        const src = (k + n / 2) % n;           // shifted index
         const kSigned = k - n / 2;
         const ph = 2 * Math.PI * fid.grpdly * kSigned / n;
         const c = Math.cos(ph), s = Math.sin(ph);
@@ -81,6 +84,7 @@ export function fidToSpectrum(fid: FidData, lb: number, zf: number) {
         const dst = n - 1 - k;
         R[dst] = r * c - m * s; I[dst] = r * s + m * c;
     }
+    // ppm axis: index 0 = +sw/2 relative to carrier
     const x = new Float64Array(n);
     for (let i = 0; i < n; i++) {
         const fHz = fid.swHz / 2 - (i * fid.swHz) / n;
@@ -113,6 +117,7 @@ export function applyPhase(re: Float64Array, im: Float64Array, ph0: number, ph1:
 
 /** Automatic phasing – ACME (entropy of 1st derivative + negativity penalty). */
 export function autoPhase(re: Float64Array, im: Float64Array, pivotFrac: number): { ph0: number; ph1: number } {
+    // work on a decimated copy (by local magnitude maxima) for speed
     const step = Math.max(1, Math.floor(re.length / 16384));
     const m = Math.floor(re.length / step);
     const r = new Float64Array(m), q = new Float64Array(m);
@@ -131,6 +136,7 @@ export function autoPhase(re: Float64Array, im: Float64Array, pivotFrac: number)
     };
     let best0 = 0, best1 = 0, bestC = Infinity;
     for (let p0 = -180; p0 < 180; p0 += 5) { const c = cost(p0, 0); if (c < bestC) { bestC = c; best0 = p0; } }
+    // coordinate descent refinement
     let s0 = 5, s1 = 60;
     for (let it = 0; it < 60 && (s0 > 0.05 || s1 > 0.1); it++) {
         let moved = false;
@@ -146,6 +152,7 @@ export function autoPhase(re: Float64Array, im: Float64Array, pivotFrac: number)
 
 // ── noise / baseline ─────────────────────────────────────────
 export function estimateNoise(y: Float64Array, i0 = 0, i1 = y.length - 1): number {
+    // median absolute deviation of first differences (robust to peaks)
     const n = Math.max(0, i1 - i0);
     if (n < 4) return 1e-12;
     const step = Math.max(1, Math.floor(n / 20000));
@@ -226,6 +233,22 @@ export function processDoc(doc: SpecDoc) {
     doc.px = x; doc.py = y;
     let mx = 0; for (let i = 0; i < y.length; i++) { const v = Math.abs(y[i]); if (v > mx) mx = v; }
     doc.yMaxAbs = mx || 1;
+    doc.yDisp = displayMax(doc);
+}
+
+/** Tallest line outside the solvent and water windows, so that a huge solvent peak does not flatten the compound. */
+function displayMax(doc: SpecDoc): number {
+    const s = doc.spec, x = doc.px, y = doc.py;
+    if (s.kind !== 'NMR' || s.stick || y.length < 64) return doc.yMaxAbs;
+    const is13 = /13C/i.test(s.nucleus || ''); if (!is13 && !/1H/i.test(s.nucleus || '')) return doc.yMaxAbs;
+    const sv = solventByName(s.solvent); if (!sv) return doc.yMaxAbs;
+    const win: [number, number][] = (is13 ? sv.c : sv.h).map((v) => [v, is13 ? 1.3 : 0.12]);
+    if (!is13 && WATER[sv.name] !== undefined) win.push([WATER[sv.name], 0.15]);
+    if (!is13) win.push([0, 0.06]);
+    let t = 0;
+    for (let i = 0; i < x.length; i++) { const v = Math.abs(y[i]); if (v > t && !win.some(([c, w]) => Math.abs(x[i] - c) < w)) t = v; }
+    // nothing but solvent: keep the plain scale instead of blowing up the noise
+    return t > 30 * estimateNoise(y) ? Math.max(t, doc.yMaxAbs / 200) : doc.yMaxAbs;
 }
 
 /** Complex data currently feeding the phase stage (for auto phase). */
@@ -238,6 +261,7 @@ export function phaseInput(doc: SpecDoc): { re: Float64Array; im: Float64Array; 
 }
 
 // ── peaks / integrals / multiplets ───────────────────────────
+/** Local maxima (or minima when down) above threshold, with parabolic interpolation. */
 export function pickPeaks(x: Float64Array, y: Float64Array, a: number, b: number, threshold: number, down = false): number[] {
     let i0 = indexOf(x, a), i1 = indexOf(x, b); if (i0 > i1) [i0, i1] = [i1, i0];
     const sg = down ? -1 : 1; const out: number[] = [];
@@ -253,6 +277,7 @@ export function pickPeaks(x: Float64Array, y: Float64Array, a: number, b: number
     return out;
 }
 
+/** Peaks filtered by topographic prominence (robust for noisy IR/UV/XRD data). */
 export function prominentPeaks(x: Float64Array, y: Float64Array, a: number, b: number, minProm: number, minHeight: number, down = false): number[] {
     let i0 = indexOf(x, a), i1 = indexOf(x, b); if (i0 > i1) [i0, i1] = [i1, i0];
     const sg = down ? -1 : 1; const v = (i: number) => sg * y[i];
@@ -271,9 +296,11 @@ export function prominentPeaks(x: Float64Array, y: Float64Array, a: number, b: n
     return out;
 }
 
+/** Nearest local maximum to x within ±w (x units). */
 export function nearestMax(x: Float64Array, y: Float64Array, v: number, w: number, down = false): number | null {
     const c = pickPeaks(x, y, v - w, v + w, down ? Infinity : -Infinity, down);
     if (!c.length) return null;
+    // highest within window, tie → closest
     let best = c[0], bv = -Infinity;
     for (const p of c) { const val = (down ? -1 : 1) * y[indexOf(x, p)] - Math.abs(p - v) * 1e-9; if (val > bv) { bv = val; best = p; } }
     return best;
@@ -294,6 +321,7 @@ export function analyzeMultiplet(x: Float64Array, y: Float64Array, a: number, b:
     let i0 = indexOf(x, from), i1 = indexOf(x, to); if (i0 > i1) [i0, i1] = [i1, i0];
     let localMax = 0; for (let i = i0; i <= i1; i++) localMax = Math.max(localMax, y[i]);
     const thr = Math.max(localMax * 0.08, noise * 4);
+    // prominence rejects noise ripples in valleys and unresolved shoulders
     const peaks = prominentPeaks(x, y, from, to, Math.max(localMax * 0.04, noise * 6), thr).sort((p, q) => q - p);
     const ints = peaks.map((p) => valueAt(x, y, p));
     const n = peaks.length;
@@ -312,6 +340,7 @@ export function analyzeMultiplet(x: Float64Array, y: Float64Array, a: number, b:
         else if (eq(sp(0), sp(2))) { mult = 'dd'; J = [sp(0) + sp(1), sp(0)]; }
     } else if (n === 5 && sym && r(2) > 3) { mult = 'p'; J = [hz(0, 4) / 4]; }
     else if (n === 6 && sym) {
+        // dt (d of t) or td
         if (eq(sp(0), sp(1)) && eq(sp(3), sp(4))) { mult = 'dt'; J = [hz(0, 3), sp(0)]; }
         else if (eq(sp(0), sp(2)) && eq(sp(0), sp(4)) && eq(sp(1), sp(3))) { mult = 'td'; J = [sp(0) + sp(1), sp(0)]; }
     } else if (n === 7 && sym && r(3) > 10) { mult = 'hept'; J = [hz(0, 6) / 6]; }
@@ -323,12 +352,12 @@ export function analyzeMultiplet(x: Float64Array, y: Float64Array, a: number, b:
 }
 
 /** Find signal regions (for auto integration / multiplets). */
-export function findRegions(x: Float64Array, y: Float64Array, sf: number, sensitivity: number): [number, number][] {
+export function findRegions(x: Float64Array, y: Float64Array, sf: number, sensitivity: number, minAbs = 0): [number, number][] {
     const noise = estimateNoise(y);
-    const thr = noise * sensitivity;
+    const thr = Math.max(noise * sensitivity, minAbs);
     const dx = Math.abs(x[1] - x[0]) || 1e-6;
-    const padPts = Math.max(2, Math.round((4 / sf) / dx));
-    const gapPts = Math.max(2, Math.round((8 / sf) / dx));
+    const padPts = Math.max(2, Math.round((4 / sf) / dx));      // ±4 Hz padding
+    const gapPts = Math.max(2, Math.round((8 / sf) / dx));       // merge if closer than 8 Hz
     const n = y.length; const on = new Uint8Array(n);
     for (let i = 0; i < n; i++) if (y[i] > thr) for (let k = Math.max(0, i - padPts); k <= Math.min(n - 1, i + padPts); k++) on[k] = 1;
     const regs: [number, number][] = [];
@@ -340,11 +369,33 @@ export function findRegions(x: Float64Array, y: Float64Array, sf: number, sensit
             lastEnd = i - 1; s = -1;
         }
     }
+    // split at long, low gaps (tails of strong lines keep weak neighbours glued together otherwise)
+    const minGap = Math.max(3, Math.round((20 / sf) / dx));
+    const split = (a: number, b: number, depth: number): [number, number][] => {
+        let mx = 0; for (let i = a; i <= b; i++) if (y[i] > mx) mx = y[i];
+        const L = Math.max(thr, 0.01 * mx);
+        const cuts: number[] = [];
+        let run = -1;
+        for (let i = a; i <= b + 1; i++) {
+            const low = i <= b && y[i] < L;
+            if (low && run < 0) run = i;
+            if (!low && run >= 0) { if (run > a && i <= b && i - run >= minGap) { let k = run; for (let j = run; j < i; j++) if (y[j] < y[k]) k = j; cuts.push(k); } run = -1; }
+        }
+        if (!cuts.length || depth > 4) return [[a, b]];
+        const out: [number, number][] = []; let s0 = a;
+        for (const c of cuts) { out.push(...split(s0, c, depth + 1)); s0 = c + 1; }
+        out.push(...split(s0, b, depth + 1));
+        return out;
+    };
+    const parts: [number, number][] = []; for (const [a, b] of regs) parts.push(...split(a, b, 0));
+    regs.length = 0; regs.push(...parts);
+    // drop tiny regions
     const areas = regs.map(([a, b]) => { let t = 0; for (let i = a; i <= b; i++) t += y[i]; return t; });
     const maxA = Math.max(0, ...areas);
     return regs.filter((_, k) => areas[k] > maxA * 0.01).map(([a, b]) => [x[a], x[b]]);
 }
 
+// ── axis ticks ───────────────────────────────────────────────
 export function niceTicks(a: number, b: number, target: number) {
     const lo = Math.min(a, b), hi = Math.max(a, b);
     const span = hi - lo || 1;

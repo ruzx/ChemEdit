@@ -3,12 +3,13 @@
 // so the start-up of ChemEdit stays fast. Everything it needs from the app comes in through `SpecHost`.
 import { ChemSpecSettings, DEFAULT_SPEC_SETTINGS, KIND_LABEL, SOLVENTS, SpecDoc } from './types';
 import { Viewer, TOOL_INFO, Tool, ViewerMenuItem } from './viewer';
-import { LocalSource, StoreSource, AppStoreLike, FileSource, filesFromDrop, baseName, extOf } from './source';
-import { loadDocument, serializeDoc, parseNmrJson, nmrReport, peakReport, toCSV, peaksCSV, toJcamp, simulateFromText, integralValues, ALL_EXT } from './docio';
+import { LocalSource, StoreSource, AppStoreLike, DiskApi, FileSource, filesFromDrop, baseName, extOf } from './source';
+import { loadDocuments, serializeDoc, parseNmrJson, nmrReport, peakReport, toCSV, peaksCSV, toJcamp, simulateFromText, integralValues, ALL_EXT } from './docio';
 import { makeStructure, setMolfileConverter, standalonePrediction, hrmsCheck, patternDoc, AssignResult } from './analysis';
 import { composition, exactMass, avgMass, hillFormula, dbe, parseFormula } from './mol';
 import { ADDUCTS } from './mass';
 import { processDoc } from './processing';
+import { hoseTable, isHoseTable, setHoseTable } from './hose';
 
 type Child = Node | string | number | null | undefined | false;
 export interface MenuItem { label?: string; action?: () => void; danger?: boolean; sep?: boolean; disabled?: boolean; hint?: string }
@@ -23,6 +24,11 @@ export interface SpecHost {
     pickFiles: (accept?: string, multiple?: boolean) => Promise<File[]>;
     /** desktop app only: choose a folder with the system dialog and read it from disk */
     pickDiskFolder?: () => Promise<FileSource | null>;
+    /** desktop app only: read-only access to any folder (raw data behind a .mnova document) */
+    disk?: DiskApi;
+    /** small persistent store for the optional ¹³C table */
+    kvGet: <T>(key: string) => Promise<T | undefined>;
+    kvSet: (key: string, value: unknown) => Promise<unknown>;
     /** Opens the structure editor; resolves with a molfile (null if cancelled). */
     drawStructure: (initial: string | null) => Promise<string | null>;
     toMolfile: (data: string) => string | null;
@@ -43,11 +49,26 @@ const ACCEPT = ALL_EXT.map((e) => '.' + e).join(',');
 
 let H: SpecHost;
 
+const TABLE_KEY = 'hose13c';
+async function useTable(f: Blob) {
+    const gz = new Uint8Array(await f.slice(0, 2).arrayBuffer());
+    const text = gz[0] === 0x1f && gz[1] === 0x8b ? await new Response(f.stream().pipeThrough(new DecompressionStream('gzip'))).text() : await f.text();
+    const t: unknown = JSON.parse(text);
+    if (!isHoseTable(t)) throw new Error('wrong file');
+    setHoseTable(t);
+}
+let tableTried = false;
+
 export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
     H = host;
     setMolfileConverter(host.toMolfile);
     const h = host.h;
     const st = loadSettings();
+    if (!tableTried) {
+        tableTried = true;
+        const f = await host.kvGet<Blob>(TABLE_KEY).catch(() => undefined);
+        if (f) await useTable(f).catch(() => undefined);
+    }
     root.classList.add('spec-root');
 
     const head = h('div', { class: 'view-head' }, h('h2', {}, 'Spectra'), h('div', { class: 'spacer' }));
@@ -58,6 +79,8 @@ export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
         h('button', { class: 'btn', onclick: (e: MouseEvent) => host.popupMenu(e.currentTarget as HTMLElement, [
             { label: 'Simulate a spectrum from published text…', action: () => simulateText() },
             { label: 'HRMS calculator (m/z, isotope pattern)…', action: () => hrmsTool() },
+            { sep: true },
+            hoseTable() ? { label: 'Remove the ¹³C environment table', action: () => dropTable() } : { label: 'Load a ¹³C environment table…', action: () => loadTable() },
         ]) }, 'Tools ▾'));
     const tabs = h('div', { class: 'spec-tabs' });
     const work = h('div', { class: 'spec-work' });
@@ -79,7 +102,7 @@ export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
         const exists = session.docs.findIndex((d) => d.saveTarget === sub || d.originPath === sub);
         if (exists >= 0) session.active = exists;
         else {
-            try { await addDoc(await loadDocument(new StoreSource(host.store()), sub, st), sub); }
+            try { await addDocs(await loadDocuments(new StoreSource(host.store()), sub, { settings: st, disk: host.disk }), sub); }
             catch (e: any) { host.toast('Could not open ' + sub + ': ' + (e?.message ?? e), 'err', 6000); }
         }
     }
@@ -111,10 +134,17 @@ export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
         const busy = host.h('div', { class: 'spec-busy' }, host.h('div', { class: 'spinner big' }), 'Reading…');
         work.prepend(busy);
         try {
-            await addDoc(await loadDocument(src, p, loadSettings()));
+            await addDocs(await loadDocuments(src, p, { settings: loadSettings(), disk: host.disk }));
             render();
         } catch (e: any) { host.toast(String(e?.message ?? e), 'err', 6000); }
         finally { busy.remove(); }
+    }
+    /** A file can hold several spectra: each gets its own tab, and the first one is shown. */
+    async function addDocs(docs: SpecDoc[], storePath = '') {
+        const first = session.docs.length;
+        for (const d of docs) await addDoc(d, storePath);
+        session.active = first;
+        if (docs.length > 1) host.toast(`${docs.length} spectra in this file, one tab each`, 'ok', 4000);
     }
     async function addDoc(d: SpecDoc, storePath = '') {
         if (storePath && extOf(storePath) === 'nmr') d.saveTarget = storePath;
@@ -147,6 +177,16 @@ export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
             await addDoc(standalonePrediction(m, info, nuc, sf, st)); render();
         } catch (e: any) { host.toast('Could not read the structure: ' + (e?.message ?? e), 'err', 5000); }
     }
+    // optional: ¹³C shifts looked up by atom environment instead of increment rules (table from the ChemSpec project)
+    async function loadTable() {
+        const ok = await host.dialog('Better ¹³C prediction', host.h('p', {}, 'Choose the file chemspec-hose-13c.json.gz (6 MB) from the data folder of github.com/ruzx/chemspec. It is built from nmrshiftdb2 spectra and has its own licence, so it is not included in ChemEdit. It stays on this computer.'),
+            [{ label: 'Cancel', value: false }, { label: 'Choose file…', value: true, primary: true }]);
+        if (!ok) return;
+        const [f] = await host.pickFiles('.gz,.json', false); if (!f) return;
+        try { await useTable(f); await host.kvSet(TABLE_KEY, f); host.toast('¹³C table loaded: new predictions use it', 'ok', 4000); }
+        catch (e: any) { host.toast('Not a ChemSpec ¹³C table: ' + (e?.message ?? e), 'err', 5000); }
+    }
+    async function dropTable() { setHoseTable(null); await host.kvSet(TABLE_KEY, null); host.toast('Removed: ¹³C prediction uses increment rules again'); }
     async function simulateText() {
         const ta = host.h('textarea', { class: 'inp', rows: 5, placeholder: '1H NMR (400 MHz, CDCl3) δ 7.26 (d, J = 8.4 Hz, 2H), 6.88 (d, J = 8.4 Hz, 2H), 3.80 (s, 3H).' }) as HTMLTextAreaElement;
         const ok = await host.dialog('Simulate a spectrum from published data', host.h('div', {}, host.h('p', { class: 'muted small' }, 'Paste an ACS-style NMR report — useful to compare literature data with your own spectrum (open both and overlay).'), ta), [{ label: 'Cancel', value: false }, { label: 'Simulate', value: true, primary: true }], { wide: true });
@@ -183,7 +223,7 @@ export async function mount(root: HTMLElement, host: SpecHost, sub: string) {
     function emptyState() {
         const box = host.h('div', { class: 'empty spec-empty' });
         box.innerHTML = `<div class="empty-art">∿</div><p><b>Open a spectrum</b> — or drop files here.</p>
-<p class="muted">NMR: Bruker (fid / 1r), Varian, JCAMP-DX · IR / Raman / UV-Vis: JCAMP, SPC, CSV · MS, XRD, CV and LC/GC traces as CSV/TXT.<br>
+<p class="muted">NMR: Bruker (fid / 1r), Varian, JCAMP-DX (also with several spectra), NMReDATA, .mnova (view only) · IR / Raman / UV-Vis: JCAMP, SPC, CSV · MS, XRD, CV and LC/GC traces as CSV/TXT.<br>
 Phase, baseline, reference, pick peaks, integrate, analyse multiplets, attach a structure, compare with the predicted spectrum, auto-assign and copy an ACS-style report into your lab notebook.</p>`;
         const list = host.h('div', { class: 'spec-recent' });
         box.append(list);
@@ -305,7 +345,7 @@ Phase, baseline, reference, pick peaks, integrate, analyse multiplets, attach a 
         async function addOverlay() {
             const files = await host.pickFiles(ACCEPT, true);
             const list = session.overlays.get(v.doc.id) ?? [];
-            for (const f of files) { try { list.push(await loadDocument(new LocalSource([f]), f.name, loadSettings())); } catch (e: any) { host.toast(f.name + ': ' + (e?.message ?? e), 'err'); } }
+            for (const f of files) { try { list.push(...await loadDocuments(new LocalSource([f]), f.name, { settings: loadSettings(), disk: host.disk })); } catch (e: any) { host.toast(f.name + ': ' + (e?.message ?? e), 'err'); } }
             session.overlays.set(v.doc.id, list); v.setOverlays(list);
         }
 
@@ -406,7 +446,7 @@ Phase, baseline, reference, pick peaks, integrate, analyse multiplets, attach a 
                     host.h('td', {}, r.label), host.h('td', {}, r.pred.toFixed(nmr && !/13C/i.test(d.spec.nucleus || '') ? 2 : 1) + (r.predMult ? ` ${r.predMult}` : '')),
                     host.h('td', {}, r.exp === null ? '—' : r.exp.toFixed(2) + (r.expMult ? ` ${r.expMult}` : '')), host.h('td', {}, r.dev === null ? '' : (r.dev >= 0 ? '+' : '') + r.dev.toFixed(2))));
                 side.append(card(`Assignment · ${asg.quality}${asg.mad === asg.mad ? ` · mean |Δ| ${asg.mad.toFixed(2)}` : ''}`, tb,
-                    host.h('p', { class: 'muted small' }, 'Predicted by additive increments. Hover a signal or an atom in the plot to see what belongs together.')));
+                    host.h('p', { class: 'muted small' }, (hoseTable() && /13C/i.test(d.spec.nucleus || '') ? 'Predicted from the ¹³C environment table. ' : 'Predicted by additive increments. ') + 'Hover a signal or an atom in the plot to see what belongs together.')));
             }
             if (d.structure) {
                 try {

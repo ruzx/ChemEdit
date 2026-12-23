@@ -2,6 +2,51 @@
 
 Newest first. Each entry says what changed, where, and how it was checked.
 
+## 1.13.0 (2026-12-23)
+
+**Desktop app** (`desktop/src-tauri/src/main.rs`, `pwa/src/desktop.ts`)
+- Report a problem or suggestion: prefilled GitHub issue or copied text, with a local error log (`pwa/src/report.ts`,
+  `src/chem/report.ts`; the Obsidian plugin's feedback window uses the same helpers).
+- Open file, new drawing, Save as with all formats, recent files; exports go through the system's save dialog.
+- Unsaved drawings survive a crash (`pwa/src/drafts.ts`); the earlier version of a file is kept before the first
+  overwrite; a file changed by another program, or an existing `.cdxml` next to an opened `.cdx`, is not replaced
+  without asking (before, it was).
+- Web links open in the system's browser. Several files opened together open one after the other (before, they raced).
+- Settings showed version 1.0.0 whatever the release; it now shows the real one, and can check for a newer release.
+- Updates from inside the app (`desktop/src-tauri/src/update.rs`): the portable `.exe` and the AppImage replace
+  themselves and restart, the installed Windows version runs the new setup program. The download is checked against the
+  SHA-256 GitHub publishes; the portable version keeps the old program as `…-previous.exe`. Looks once a day (can be
+  switched off), installs only after a click. Works from the first release that contains it.
+- Problem reports: quoted text, SMILES and InChI are removed from error lines, as file names already were.
+
+**Both apps**
+- Command search, Ctrl+K (`pwa/src/palette.ts`).
+- ChemDraw drawings inside Word, PowerPoint and Excel files, new and old formats (`src/chem/office.ts`,
+  `pwa/src/officeview.ts`): Open file, Import files or drop the file on the Structures page, then choose a drawing. A
+  copy is edited; the Office file is only read. All drawings can be saved in the library at once.
+- New demo animation with textbook examples (`tools/record-demo.mjs`, `tools/demo-scenes.mjs`).
+- Line up: rows, columns, edges and equal gaps for the selected structures and arrows, with their captions (`src/chem/align.ts`).
+- Check drawing in the editor's status bar (`src/chem/check.ts`, `src/editor/editor.ts`).
+- Units and uncertainty calculator (`src/units/`, from PhysLab).
+- Spectra, brought over from ChemSpec 1.3.0 (`pwa/src/spec/`): every spectrum of a multi-block JCAMP file, `.mnova`
+  (view only, from the original data), NMReDATA, better splitting of multiplet regions, DMF-d7. The larger ¹³C table is not
+  included; it can be loaded from a file in the Tools menu.
+- **CDX files** (`src/chem/cdx.ts`): files saved by ChemDraw 22 lost all arrows, and every CDX file lost its colours,
+  text sizes, bold, italic, subscripts, filled boxes, coloured rings and highlights. They are now read and drawn like
+  the same file saved as CDXML.
+- CDXML/CDX: labels such as Cl, H, Pd, MeO, MeO2S or PhthN that ChemDraw stored as nicknames were missing from the
+  formula and mass. They now count (`src/chem/formats.ts`, `src/chem/abbrev.ts`).
+- Saving CDXML: group labels (Boc, OMe, Ph) stay labels with their atoms inside, as ChemDraw writes them; before, they
+  were drawn out in full. Label position, size and colour are kept.
+
+**Checked**: type checks and `npm test` pass, with about 25 new checks. 16 real ChemDraw 22 schemes: read, drawn, saved as
+CDXML and read again with the same formula, SMILES and number of objects. The release build was run on Linux: open,
+save, save as, a file changed by another program, recovery after killing the app, earlier versions, two files at once,
+two spectra in one file, report. The update was run on Linux against a local test server: a damaged download is refused
+and changes nothing, a good one replaces the program and starts it. The Windows-only code passes the compiler's check. The Office reader was checked with files built
+by the tests, not yet with files saved by Word or PowerPoint. Not tried: the app on Windows and
+macOS (so also the update of the Windows versions), and opening the new CDXML files in ChemDraw.
+
 ## 1.12.0 (2026-12-20)
 
 Release of everything below since 1.11.0: context pane, saved views, sized embeds, attachments, SI draft,

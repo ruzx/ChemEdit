@@ -4,7 +4,8 @@
 // files are ordinary Markdown notes with a ```chem-calc block, so they open in Obsidian as well.
 import "./obsidian-lite";
 import { MarkdownPostProcessorContext } from "obsidian";
-import { h, confirmDlg, prompt } from "./ui";
+import { h, confirmDlg, prompt, toast } from "./ui";
+import { runCalc } from "../../src/units/calc";
 import { app } from "./state";
 import { join, safeName, stem, basename, type Entry } from "./store";
 import { asPlugin, labHost, openPath, onFileWritten, rememberText, refreshExperiments, refreshVault, splitFrontmatter } from "./labhost";
@@ -77,6 +78,7 @@ async function newCalc(id: string) {
 
 export async function toolsView(root: HTMLElement, sub: string) {
   pluginCss();
+  if (sub === UNITS) return unitsPage(root);
   if (sub) return calcPage(root, sub);
   root.append(h("div", { class: "view-head" }, h("h2", {}, "Calculators"), h("div", { class: "spacer" })));
   root.append(h("p", { class: "muted small" }, `Each calculation is saved as a note in the “${CALC_DIR}” folder, so it also opens in the Obsidian plugin.`));
@@ -90,6 +92,8 @@ export async function toolsView(root: HTMLElement, sub: string) {
     if (g === "Organic") grid.append(h("button", { class: "calc-card", onclick: () => newCalc("hte") }, h("b", {}, "HTE plate screen"), h("span", {}, "Rows and columns, the yields, and the dispense list for the whole plate.")));
     root.append(grid);
   }
+  root.append(h("h3", { class: "calc-group" }, "General"), h("div", { class: "calc-grid" },
+    h("a", { class: "calc-card", href: "#/tools/" + UNITS }, h("b", {}, "Units and uncertainty"), h("span", {}, "Type quantities as you would on paper; units convert and errors propagate."))));
   const list = await listCalcs();
   if (!list.length) return;
   saved.append(h("h3", { class: "calc-group" }, "Your calculations"));
@@ -99,6 +103,43 @@ export async function toolsView(root: HTMLElement, sub: string) {
       h("div", { class: "eln-row-main" }, h("div", { class: "eln-row-title" }, c.title), h("div", { class: "eln-row-meta" }, typeTitle(c.type) + " · " + new Date(c.mtime || Date.now()).toLocaleDateString()))));
   }
   saved.append(tbl);
+}
+
+// ---------------------------------------------------------------- units and uncertainty (engine from PhysLab)
+/** route name; no file of the Calculations folder can have it */
+const UNITS = "units:";
+const UNITS_KEY = "ce.unitsPad";
+const UNITS_EXAMPLE = `# value ± uncertainty unit; 2.245(5) means 2.245 ± 0.005
+m = 125.3 ± 0.2 mg
+M1 = 328.18 g/mol
+n = m/M1 -> µmol
+V = 2.00 ± 0.02 mL
+c = n/V -> mM
+# rate constant from a half-life
+t = 35 ± 2 min
+k = ln(2)/t -> 1/s`;
+function unitsPage(root: HTMLElement) {
+  const ta = h("textarea", { class: "inp units-in", spellcheck: false, "aria-label": "Quantities, one per line" });
+  ta.value = localStorage.getItem(UNITS_KEY) || UNITS_EXAMPLE;
+  const out = h("div", { class: "units-out" });
+  const draw = () => {
+    localStorage.setItem(UNITS_KEY, ta.value);
+    const rows = new Map(runCalc(ta.value).map((r) => [r.line, r]));
+    // one row per line, so results stand beside what was typed
+    out.replaceChildren(...ta.value.split("\n").map((_, i) => {
+      const r = rows.get(i + 1);
+      return h("div", { class: "units-row" + (r?.kind === "error" ? " bad" : "") }, !r || r.kind === "comment" ? "\u00a0" : r.kind === "error" ? r.error ?? "" : `${r.name ? r.name + " = " : ""}${r.text ?? ""} ${r.unit ?? ""}`,
+        r?.rel ? h("span", { class: "muted" }, " (" + r.rel + ")") : null);
+    }));
+    ta.style.height = Math.max(12, ta.value.split("\n").length + 1) * 24 + 20 + "px";
+  };
+  ta.addEventListener("input", draw);
+  root.append(h("div", { class: "view-head" }, h("a", { class: "btn ghost", href: "#/tools" }, "← Calculators"), h("h2", {}, "Units and uncertainty"), h("div", { class: "spacer" }),
+    h("button", { class: "btn", onclick: () => void navigator.clipboard.writeText([...out.children].map((e) => (e.textContent ?? "").trim()).filter(Boolean).join("\n")).then(() => toast("Results copied", "ok"), () => toast("Could not use the clipboard", "err")) }, "Copy results"),
+    h("button", { class: "btn ghost", onclick: async () => { if (ta.value !== UNITS_EXAMPLE && !(await confirmDlg("Replace your lines with the example?", "Replace"))) return; ta.value = UNITS_EXAMPLE; draw(); } }, "Example")),
+    h("div", { class: "units-pad" }, ta, out),
+    h("p", { class: "muted small" }, "Operators + - * / ^, functions sqrt sin cos tan exp ln log10 abs, constants R NA kB h c e pi. “-> unit” converts. SI units with prefixes, also L, M, Da, min, h, cal, eV, bar, atm, torr, psi, Å; degC only by itself. Errors are treated as independent (first order); a value used twice cancels correctly. The lines are remembered on this computer."));
+  draw();
 }
 
 async function calcPage(root: HTMLElement, path: string) {

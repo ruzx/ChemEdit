@@ -126,3 +126,27 @@ export class DiskSource implements FileSource {
         return { files: rows.filter((r) => !r.dir).map((r) => joinPath(n, r.name)), folders: rows.filter((r) => r.dir).map((r) => joinPath(n, r.name)) };
     }
 }
+
+/**
+ * Any place on disk by its full path (desktop app, read-only), used to find the raw data behind a .mnova document.
+ * Paths are encoded, because normalizePath() would strip the leading slashes of a share or a Unix path.
+ */
+export class AbsoluteSource implements FileSource {
+    readonly kind = 'local' as const;
+    constructor(private api: DiskApi) {}
+    static encode(p: string) { return p.replace(/\\/g, '/').replace(/^\/\//, 'UNC:/').replace(/^\//, 'ROOT:/'); }
+    private at(p: string): [string, string] {
+        const u = /^UNC:\/([^/]+\/[^/]+)\/?(.*)$/.exec(p); if (u) return ['//' + u[1] + '/', u[2]];
+        const r = /^ROOT:\/(.*)$/.exec(p); if (r) return ['/', r[1]];
+        const d = /^([A-Za-z]:)\/?(.*)$/.exec(p); if (d) return [d[1] + '/', d[2]];
+        throw new Error('Not a full path: ' + p);
+    }
+    async readBinary(p: string) { const b = await this.api.read(...this.at(p)); return b.slice().buffer as ArrayBuffer; }
+    async read(p: string) { return new TextDecoder().decode(await this.readBinary(p)); }
+    async list(p: string) {
+        const rows = await this.api.list(...this.at(p)); const base = p.replace(/\/$/, '');
+        return { files: rows.filter((r) => !r.dir).map((r) => `${base}/${r.name}`), folders: rows.filter((r) => r.dir).map((r) => `${base}/${r.name}`) };
+    }
+    async exists(p: string) { const l = await this.list(dirName(p)).catch(() => null); return !!l && [...l.files, ...l.folders].includes(p); }
+    async isFolder(p: string) { return this.list(p).then(() => true, () => false); }
+}

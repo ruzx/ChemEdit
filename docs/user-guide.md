@@ -205,8 +205,35 @@ colours the experiments by yield, red to green. In Obsidian a note can show one 
 
 - **Keys over an atom:** C N O S P F I H…, `+`/`−` for charge. Over a bond: 1 2 3 for the order.
 - **Double-click** a structure to select all of it; **Alt+drag** draws a lasso.
+- **Check drawing:** the chip at the bottom of the editor shows how many things look wrong: too many bonds, atoms lying
+  on each other without a bond, a forgotten wedge, charges that do not balance, labels missing from the formula, a
+  compound number used for two structures. Click it for the list and click a line to see the atoms.
+- **Ctrl+K** finds any tool, page, file or experiment by a few letters.
 - CDXML and CDX files (`.cdxml`, `.cdx`) are shown as they were drawn, and saving a `.cdxml` keeps everything
   you did not change exactly as it was.
+
+### Files anywhere on the computer (desktop app)
+
+*Open file…* (Ctrl+O) on the Structures page, *New drawing* (Ctrl+N) and *Save as…* (Ctrl+Shift+S) work with files
+outside the library. The first time ChemEdit overwrites a file it keeps a copy of the earlier version
+(Settings → Earlier versions of files). A drawing that was not saved because of a crash is offered at the next start.
+
+### ChemDraw drawings in Word, PowerPoint and Excel
+
+Open the Office file with *Open file…* (desktop app), or use *Import files* or drop it on the Structures page. ChemEdit
+shows every ChemDraw drawing in it, with the slide it is on. Click one to edit a copy, or save all of them in the
+library. The Office file itself is not changed. Drawings pasted as plain pictures cannot be opened.
+
+### Something wrong, or an idea?
+
+**Report a problem** at the bottom left (or Settings) opens a prefilled page on GitHub in your browser. You see
+everything before it is sent, and nothing is sent by itself.
+
+### Updates (desktop app)
+
+ChemEdit asks GitHub once a day which version is the newest and offers to install it (Settings → App to switch this off
+or to check now). The portable version replaces its own file and restarts; the old one stays next to it as
+`…-previous.exe` until the next update, so you can go back.
 
 ---
 

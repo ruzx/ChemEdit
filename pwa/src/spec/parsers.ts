@@ -18,7 +18,10 @@ const AXIS: Record<SpecKind, { x: string; y: string; rev: boolean }> = {
 
 export function makeSpectrum(kind: SpecKind, x: Float64Array, y: Float64Array, init: Partial<Spectrum>): Spectrum {
     const ax = AXIS[kind];
-    return { kind, x, y, title: 'Spectrum', source: '', format: '', meta: [], xLabel: ax.x, yLabel: ax.y, xReversed: ax.rev, ...init };
+    return {
+        kind, x, y, title: 'Spectrum', source: '', format: '', meta: [],
+        xLabel: ax.x, yLabel: ax.y, xReversed: ax.rev, ...init,
+    };
 }
 
 // ── JCAMP-DX ─────────────────────────────────────────────────
@@ -28,20 +31,21 @@ const SQZ: Record<string, number> = { '@': 0, A: 1, B: 2, C: 3, D: 4, E: 5, F: 6
 const DIF: Record<string, number> = { '%': 0, J: 1, K: 2, L: 3, M: 4, N: 5, O: 6, P: 7, Q: 8, R: 9, j: -1, k: -2, l: -3, m: -4, n: -5, o: -6, p: -7, q: -8, r: -9 };
 const DUP: Record<string, number> = { S: 1, T: 2, U: 3, V: 4, W: 5, X: 6, Y: 7, Z: 8, s: 9 };
 
-function tokenizeAsdf(line: string): Tok[] {
+/** `asdf`: the table is in a compressed form, where E/e is a digit and never an exponent. */
+function tokenizeAsdf(line: string, asdf: boolean): Tok[] {
     const out: Tok[] = [];
     let i = 0; const n = line.length;
     while (i < n) {
         const ch = line[i];
         if (ch === ' ' || ch === '\t' || ch === ',' || ch === ';') { i++; continue; }
-        if (ch === '$' && line[i + 1] === '$') break;
-        let t: Tok['t'];
-        if (/[0-9.+-]/.test(ch)) {
-            t = 'abs'; let s = ch === '+' ? '' : ch; i++;
+        if (ch === '$' && line[i + 1] === '$') break; // comment
+        let t: Tok['t'], lead: string;
+        if (/[0-9.+-]/.test(ch)) { t = 'abs'; lead = ch === '+' ? '' : ch; i++;
+            let s = lead;
             while (i < n) {
                 const c = line[i];
                 if (/[0-9.]/.test(c)) { s += c; i++; }
-                else if ((c === 'E' || c === 'e') && /[0-9]/.test(s.slice(-1)) && /^[+-]?[0-9]/.test(line.substring(i + 1, i + 3))) {
+                else if (!asdf && (c === 'E' || c === 'e') && /[0-9]/.test(s.slice(-1)) && /^[+-]?[0-9]/.test(line.substring(i + 1, i + 3))) {
                     s += 'e'; i++; if (line[i] === '+' || line[i] === '-') { s += line[i]; i++; }
                 } else break;
             }
@@ -68,11 +72,11 @@ function tokenizeAsdf(line: string): Tok[] {
 /** Decode an (X++(Y..Y)) block including SQZ/DIF/DUP and DIF y-checks. */
 export function decodeXYData(lines: string[]): number[] {
     const ys: number[] = [];
+    const body = lines.map((l) => l.trim()).filter((l) => l && !l.startsWith('##') && !l.startsWith('$$'));
+    const asdf = body.some((l) => /[@%A-DF-Za-df-s]/.test(l.split('$$')[0]));
     let prevDif = false;
-    for (const raw of lines) {
-        const line = raw.trim();
-        if (!line || line.startsWith('##')) continue;
-        const toks = tokenizeAsdf(line);
+    for (const line of body) {
+        const toks = tokenizeAsdf(line, asdf);
         if (toks.length < 2) continue;
         const vals: number[] = [];
         let last = NaN, lastDiff = 0, lastWasDif = false;
@@ -82,7 +86,8 @@ export function decodeXYData(lines: string[]): number[] {
             else if (tk.t === 'dif') { last = (isNaN(last) ? (ys.length ? ys[ys.length - 1] : 0) : last) + tk.v; lastDiff = tk.v; vals.push(last); lastWasDif = true; }
             else { for (let r = 1; r < tk.v; r++) { last = lastWasDif ? last + lastDiff : last; vals.push(last); } }
         }
-        if (prevDif && vals.length && ys.length && Math.abs(vals[0] - ys[ys.length - 1]) <= Math.abs(ys[ys.length - 1]) * 1e-6 + 1e-9) vals.shift();
+        // after a DIF line the first value repeats the previous one as a check
+        if (prevDif && vals.length && ys.length && toks[1].t === 'abs' && Math.abs(vals[0] - ys[ys.length - 1]) <= Math.abs(ys[ys.length - 1]) * 1e-6 + 1.5) vals.shift();
         prevDif = lastWasDif;
         for (const v of vals) ys.push(v);
     }
@@ -116,12 +121,60 @@ function kindFromJcamp(dt: string, xu: string): SpecKind {
     return 'XY';
 }
 
-export function parseJcamp(text: string): Spectrum {
-    const blocks = text.split(/(?=##TITLE=)/i).filter((b) => /##(XYDATA|XYPOINTS|PEAK\s*TABLE|NTUPLES|DATA\s*TABLE)=/i.test(b));
+const HAS_DATA = /^##(XYDATA|XYPOINTS|PEAK\s*TABLE|NTUPLES|DATA\s*TABLE)=/im;
+const HAS_TRACE = /^##(XYDATA|NTUPLES)=/im;
+
+/** The data blocks of a JCAMP-DX file. LINK documents (e.g. a multi-page MestReNova export) hold several. */
+export function jcampBlocks(text: string): string[] {
+    let blocks = text.split(/^(?=##TITLE=)/im).filter((b) => HAS_DATA.test(b));
     if (!blocks.length) throw new Error('No ##XYDATA, ##XYPOINTS, ##PEAK TABLE or ##NTUPLES block found.');
-    const block = blocks.find((b) => /##(XYDATA|NTUPLES)=/i.test(b)) || blocks[0];
+    // real traces win over peak tables of the same document, spectra win over raw FIDs
+    if (blocks.some((b) => HAS_TRACE.test(b))) blocks = blocks.filter((b) => HAS_TRACE.test(b));
+    const isFid = (b: string) => /^##DATA\s*TYPE=\s*NMR\s*FID/im.test(b);
+    if (blocks.some((b) => !isFid(b))) blocks = blocks.filter((b) => !isFid(b));
+    // the same page is often written more than once
+    const seen = new Set<string>();
+    return blocks.filter((b) => {
+        const at = b.search(HAS_DATA);
+        const key = (b.match(/^##TITLE=(.*)$/im)?.[1] || '').trim() + '|' + b.substring(at).split(/^##END=/im)[0].replace(/\s+/g, ' ').trim();
+        if (seen.has(key)) return false;
+        seen.add(key); return true;
+    });
+}
+
+/** Every spectrum of a JCAMP-DX file, in file order. Blocks that cannot be decoded are skipped unless none can. */
+export function parseJcampAll(text: string): Spectrum[] {
+    const out: Spectrum[] = []; let err: unknown = null;
+    for (const b of jcampBlocks(text)) { try { out.push(parseJcampBlock(b)); } catch (e) { err = err || e; } }
+    if (!out.length) throw err instanceof Error ? err : new Error('JCAMP file contains no data points.');
+    const used = new Map<string, number>();
+    for (const s of out) { const n = (used.get(s.title) || 0) + 1; used.set(s.title, n); if (n > 1) s.title = `${s.title} (${n})`; }
+    return out;
+}
+
+export function parseJcamp(text: string): Spectrum { return parseJcampAll(text)[0]; }
+
+/** Bruker acquisition parameters that MestReNova copies into the file as comments ("$$ ##$NS= 16"). */
+function commentedParams(block: string): Map<string, string> {
+    const m = new Map<string, string>(); const lines = block.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+        const r = lines[i].match(/^\$\$\s*##\$([A-Za-z0-9_]+)=\s*(.*)$/); if (!r) continue;
+        let v = r[2].trim();
+        if (/^\(0\.\.\d+\)$/.test(v)) {
+            const vals: string[] = [];
+            while (i + 1 < lines.length && /^\$\$\s*[^#\s]/.test(lines[i + 1])) vals.push(...lines[++i].replace(/^\$\$/, '').trim().split(/\s+/));
+            v = vals.join(' ');
+        }
+        const k = r[1].toUpperCase(); if (!m.has(k)) m.set(k, v.replace(/^<|>$/g, ''));
+    }
+    return m;
+}
+
+function parseJcampBlock(block: string): Spectrum {
     const L = ldrs(block);
-    const title = L.get('TITLE') || 'JCAMP-DX';
+    // MestReNova names a spectrum "sample.1.fid"; shown like a Bruker folder, "sample / 1"
+    const title = (L.get('TITLE') || 'JCAMP-DX').trim().replace(/^(.+)\.(\d+)\.fid$/i, '$1 / $2');
+    if (/\bnD\b|\b2D\b/i.test(L.get('DATATYPE') || '') && /NMR/i.test(L.get('DATATYPE') || '')) throw new Error('2D NMR data are not supported yet.');
     const xu = (L.get('XUNITS') || '').toUpperCase();
     const yu = (L.get('YUNITS') || '').toUpperCase();
     let kind = kindFromJcamp(L.get('DATATYPE') || '', xu);
@@ -141,6 +194,7 @@ export function parseJcamp(text: string): Spectrum {
     };
 
     if (/##NTUPLES=/i.test(block)) {
+        // NMR SPECTRUM / NMR FID n-tuples (Bruker / MestReNova exports)
         const rows = (k: string) => (L.get(k) || '').split(',').map((s) => s.trim());
         const names = rows('VARNAME').map((s) => s.toUpperCase());
         const firsts = rows('FIRST').map(parseFloat), lasts = rows('LAST').map(parseFloat);
@@ -176,6 +230,7 @@ export function parseJcamp(text: string): Spectrum {
         y = ys;
         if (kind === 'NMR' && xu === 'HZ') x = x.map((v) => v / sf);
     } else {
+        // (XY..XY) point lists – XYPOINTS or PEAK TABLE
         const isPeak = /##PEAK\s*TABLE=/i.test(block) && !/##XYPOINTS=/i.test(block);
         const xf = num(L.get('XFACTOR'), 1), yf = num(L.get('YFACTOR'), 1);
         const body = sectionAfter(isPeak ? /##PEAK\s*TABLE=/i : /##XYPOINTS=/i).join(' ');
@@ -188,6 +243,7 @@ export function parseJcamp(text: string): Spectrum {
 
     let X = new Float64Array(x), Y = new Float64Array(y);
     let YI = yi && yi.length === y.length ? new Float64Array(yi) : undefined;
+    // NMR: store high → low ppm
     if (kind === 'NMR' && X[0] < X[X.length - 1]) { X = X.reverse(); Y = Y.reverse(); if (YI) YI = YI.reverse(); }
     const s = makeSpectrum(kind, X, Y, { title, format: 'JCAMP-DX', stick, yi: YI });
     if (kind === 'NMR') { s.sf = sf; s.nucleus = nucleus; s.solvent = solvent || 'Unknown'; }
@@ -204,6 +260,16 @@ export function parseJcamp(text: string): Spectrum {
     for (const [k, label] of [['ORIGIN', 'Origin'], ['OWNER', 'Owner'], ['LONGDATE', 'Date'], ['DATE', 'Date'], ['SPECTROMETER/DATASYSTEM', 'Instrument'], ['SPECTROMETERDATASYSTEM', 'Instrument'], ['SAMPLINGPROCEDURE', 'Sampling'], ['MOLFORM', 'Formula'], ['CASNAME', 'Name'], ['RESOLUTION', 'Resolution']]) {
         const v = L.get(k); if (v && !meta.some((m) => m[0] === label)) meta.push([label, v]);
     }
+    if (kind === 'NMR') {
+        const q = commentedParams(block);
+        const add = (label: string, v: string | undefined, unit = '') => { if (v) meta.push([label, v + unit]); };
+        add('Pulse program', q.get('PULPROG')); add('Number of scans', q.get('NS')); add('Relaxation delay (D1)', (q.get('D') || '').split(' ')[1], ' s');
+        add('Pulse width (P1)', (q.get('P') || '').split(' ')[1], ' µs'); add('Receiver gain', q.get('RG')); add('Acquired points (TD)', q.get('TD'));
+        add('Raw data', block.match(/\(acqus,\s*ASCII,\s*([^,]+),/)?.[1].trim());
+        const ints = [...block.matchAll(/^\(\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)\s*,\s*([-\d.Ee+]+)\s*\)\s*$/gm)].map((g) => [parseFloat(g[1]), parseFloat(g[2]), parseFloat(g[3])] as [number, number, number]);
+        const kit = L.get('$NMRKIT/JSON');
+        if (ints.length || kit) s.attached = { integrals: ints.length ? ints : undefined, nmrkit: kit };
+    }
     if (kind === 'NMR') meta.push(['Nucleus', s.nucleus || ''], ['Frequency', `${sf.toFixed(2)} MHz`], ['Solvent', s.solvent || '']);
     s.meta = meta;
     return s;
@@ -216,10 +282,10 @@ function normalizeMax(y: Float64Array, to: number) {
 
 // ── delimited text (CSV / TSV / XY / DAT / CV exports) ───────
 export function parseDelimited(text: string, fileName: string): Spectrum {
-    const lines = text.replace(/^﻿/, '').replace(/\r/g, '').split('\n');
+    const lines = text.replace(/^\uFEFF/, '').replace(/\r/g, '').split('\n');
     const sample = lines.filter((l) => l.trim()).slice(0, 200).join('\n');
     const semi = (sample.match(/;/g) || []).length, tabs = (sample.match(/\t/g) || []).length;
-    const delim: RegExp = tabs > 0 && tabs >= semi ? /\t/ : semi > 0 ? /;/ : /,|\s+/;
+    const delim: RegExp = tabs > 0 && tabs >= semi ? /\t/ : semi > 0 ? /;/ : /\d\s*,\s*[-+.\d]/.test(sample) ? /,/ : /\s+/;
     const decimalComma = semi > 0 && /\d,\d/.test(sample) && delim.source === ';';
     const header: string[] = []; const rows: number[][] = [];
     let scanRate: number | undefined;
@@ -257,6 +323,7 @@ export function parseDelimited(text: string, fileName: string): Spectrum {
     const xs = new Float64Array(X), ys = new Float64Array(Y);
 
     if (kind === 'XY') {
+        // infer from data shape
         let mn = Infinity, mx = -Infinity; for (let i = 0; i < Math.min(5000, X.length); i++) { mn = Math.min(mn, X[i]); mx = Math.max(mx, X[i]); }
         if (!isMonotonic(xs) && mx - mn < 10) kind = 'CV';
         else if (mn >= 350 && mx <= 4500 && mx - mn > 1000) kind = 'IR';
@@ -271,7 +338,7 @@ export function parseDelimited(text: string, fileName: string): Spectrum {
     if (kind === 'IR') {
         const ab = /absorb/.test(all);
         s.peaksDown = !ab; s.yLabel = ab ? 'Absorbance' : /transm|%t/.test(all) ? 'Transmittance (%)' : 'Intensity';
-        if (!ab && !/transm|%t/.test(all)) {
+        if (!ab && !/transm|%t/.test(all)) { // guess: values near 100 with dips → transmittance
             let mean = 0; for (let i = 0; i < ys.length; i++) mean += ys[i]; mean /= ys.length;
             s.peaksDown = mean > 40 && mean < 110; if (s.peaksDown) s.yLabel = 'Transmittance (%)';
         }
@@ -331,7 +398,7 @@ export function parseSPC(buf: ArrayBuffer, fileName: string): Spectrum {
     const first = dv.getFloat64(8, true), last = dv.getFloat64(16, true);
     const nsub = dv.getInt32(24, true);
     const xtype = dv.getUint8(28), ytype = dv.getUint8(29);
-    const txt = (o: number, l: number) => new TextDecoder('latin1').decode(new Uint8Array(buf, o, l)).replace(/\0[\s\S]*$/, '').trim();
+    const txt = (o: number, l: number) => new TextDecoder('latin1').decode(new Uint8Array(buf, o, l)).replace(/\0.*$/s, '').trim();
     const comment = txt(88, 130), source = txt(45, 9);
     const TXVALS = 0x80, TXYXYS = 0x40, TSPREC = 0x01;
     if (flags & TXYXYS) throw new Error('Multi-file XY SPC is not supported yet.');
@@ -339,13 +406,17 @@ export function parseSPC(buf: ArrayBuffer, fileName: string): Spectrum {
     const x = new Float64Array(npts);
     if (flags & TXVALS) { for (let i = 0; i < npts; i++) x[i] = dv.getFloat32(off + i * 4, true); off += npts * 4; }
     else for (let i = 0; i < npts; i++) x[i] = first + (i / Math.max(1, npts - 1)) * (last - first);
+    // first subfile
     const subexp = dv.getInt8(off + 1);
     off += 32;
     const y = new Float64Array(npts);
     const e = subexp !== 0 || nsub > 1 ? subexp : fexp;
     if (e === -128) for (let i = 0; i < npts; i++) y[i] = dv.getFloat32(off + i * 4, true);
     else if (flags & TSPREC) for (let i = 0; i < npts; i++) y[i] = dv.getInt16(off + i * 2, true) * Math.pow(2, e - 16);
-    else for (let i = 0; i < npts; i++) y[i] = dv.getInt32(off + i * 4, true) * Math.pow(2, e - 32);
+    else for (let i = 0; i < npts; i++) {
+        // integer is stored with word order swapped in some writers; standard: plain int32 LE
+        y[i] = dv.getInt32(off + i * 4, true) * Math.pow(2, e - 32);
+    }
     const [kind, xLabel] = SPC_X[xtype] || ['XY', 'x'];
     const s = makeSpectrum(kind, x, y, { title: fileName, format: 'Galactic SPC', xLabel });
     s.yLabel = SPC_Y[ytype] || s.yLabel;

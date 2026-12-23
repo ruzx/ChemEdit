@@ -163,6 +163,7 @@ export const labHost = {
   async saveExport() { /* not used in the app */ },
   async saveSettings() { saveSettings({ savedViews: [...savedViews] }); },
   manifest: { id: "chemedit-app" },
+  reportProblem: () => app.report(),
   resolveName: (n: string) => resolveName(n),
 };
 // the tools are typed against the real plugin class; the host provides what they use

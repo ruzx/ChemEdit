@@ -10,5 +10,7 @@ const shape = {
   go: (_route: string) => {},
   /** two-way sync of browser storage with the chosen folder (set up in main.ts) */
   sync: async () => {},
+  /** open the "Report a problem" window */
+  report: () => {},
 };
 export const app = (g.__chemeditApp ??= shape);

@@ -102,7 +102,11 @@ export function structSvg(src: ChemDoc | string | null | undefined, opts: Render
   } catch { return ""; }
 }
 
+/** Set by the desktop app: saves through the system's dialog. Kept on the page so that every script of it finds it. */
+const saver = globalThis as unknown as { __chemeditSaver?: (name: string, data: string | Blob) => Promise<void> };
+export function setSaver(fn: (name: string, data: string | Blob) => Promise<void>) { saver.__chemeditSaver = fn; }
 export function download(name: string, data: string | Blob, type = "text/plain") {
+  if (saver.__chemeditSaver) { void saver.__chemeditSaver(name, data); return; }
   const blob = typeof data === "string" ? new Blob([data], { type }) : data;
   const a = h("a", { href: URL.createObjectURL(blob), download: name });
   document.body.append(a); a.click(); a.remove();
@@ -129,6 +133,8 @@ export function debounce<T extends (...a: any[]) => void>(fn: T, ms: number): T 
 // ---------------------------------------------------------------- settings (localStorage)
 export interface AppSettings {
   colorAtoms: boolean; defaultFormat: string; elnFolder: string; codePrefix: string; userName: string;
+  /** desktop app: look for a newer release once a day */
+  updateCheck: boolean;
   nameLookup: boolean; theme: "auto" | "light" | "dark"; showAllFiles: boolean;
   /** ELN: also look in sub-folders of the experiments folder (slower) */
   elnSubfolders: boolean;
@@ -145,7 +151,7 @@ export interface AppSettings {
 }
 const DEFAULTS: AppSettings = {
   colorAtoms: true, defaultFormat: "svg", elnFolder: "ELN", codePrefix: "EXP", userName: "",
-  nameLookup: true, theme: "auto", showAllFiles: false, elnSubfolders: false, elnAllNotes: false, elnFolderNotes: false, inboxFolder: "ELN/Inbox", inboxAuto: true,
+  updateCheck: true, nameLookup: true, theme: "auto", showAllFiles: false, elnSubfolders: false, elnAllNotes: false, elnFolderNotes: false, inboxFolder: "ELN/Inbox", inboxAuto: true,
 };
 let cached: AppSettings | null = null;
 export function settings(): AppSettings {

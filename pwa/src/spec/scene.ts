@@ -156,7 +156,7 @@ export function yMap(sc: Scene, L: Layout, doc: SpecDoc, k: number): YMap {
     if (isNMR(sc.doc)) {
         const g = stackGeometry(sc, L);
         const base = L.b - ph * 0.04 + v.yOff - k * g.step;
-        const sc1 = (ph * 0.9 * v.ys * g.hf) / (doc.yMaxAbs || 1);
+        const sc1 = (ph * 0.9 * v.ys * g.hf) / (doc.yDisp || doc.yMaxAbs || 1);
         return { toPx: (y) => base - y * sc1, fromPx: (py) => (base - py) / sc1, base };
     }
     const span = v.yMax - v.yMin || 1;
